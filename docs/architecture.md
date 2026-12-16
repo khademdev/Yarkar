@@ -283,17 +283,18 @@ missed, the report says so and gives the cause and a proposed fix.
 
 Aim: fewer than 5 direct dependencies, each justified in writing.
 
-Approved list (see ADR 0001):
+Approved list (see ADR 0001 and ADR 0002):
 
 | Dependency | Why | Why stdlib is not enough |
 |---|---|---|
 | `github.com/BurntSushi/toml` | Parse `config.toml` | The standard library has no TOML parser; a hand-written parser would be a maintenance risk for little gain. Pure Go, no CGO, small. |
+| `golang.org/x/text` | Unicode NFC for Persian input normalization | The standard library has no Unicode normalization; a hand-written table would be incomplete and hard to maintain. Pure Go, no CGO. |
 
 Everything else uses the standard library: `net/http` for the server, `go:embed`
 for web assets and catalogs, `encoding/json` for the protocol, `os/exec` for
 commands, and `context` for cancellation. `ripgrep` is an optional external
 binary for `search`; it is not a Go dependency and the tool works without it.
-This gives one proposed dependency, well under the limit of five.
+This gives two approved dependencies, well under the limit of five.
 
 ## 14. Testing and evals
 
