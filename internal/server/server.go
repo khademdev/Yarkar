@@ -1,0 +1,195 @@
+// Package server implements the Yarkar local HTTP/SSE server described in
+// docs/protocol.md. It listens on 127.0.0.1 only, generates a random auth token
+// per run, and enforces Host and Origin checks on every request.
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// DefaultVersion is reported by GET /v1/health when Options.Version is empty.
+const DefaultVersion = "0.1.0"
+
+// authCookieName is the HttpOnly cookie set by the browser token flow.
+const authCookieName = "yarkar_auth"
+
+//go:embed static
+var embeddedStatic embed.FS
+
+// Options configures a Server. Zero values are usable: an ephemeral loopback
+// port, a generated token, DefaultVersion, and the embedded placeholder assets.
+type Options struct {
+	Version  string
+	Token    string
+	Port     int
+	StaticFS fs.FS
+}
+
+// Server is one running (or ready to run) Yarkar local server.
+type Server struct {
+	ln       net.Listener
+	port     int
+	token    string
+	version  string
+	staticFS fs.FS
+	httpSrv  *http.Server
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+// New binds a loopback listener and prepares the server. It never listens on
+// any address other than 127.0.0.1.
+func New(opts Options) (*Server, error) {
+	if opts.Port < 0 || opts.Port > 65535 {
+		return nil, fmt.Errorf("invalid port %d", opts.Port)
+	}
+	version := opts.Version
+	if version == "" {
+		version = DefaultVersion
+	}
+	token := opts.Token
+	if token == "" {
+		var err error
+		token, err = generateToken()
+		if err != nil {
+			return nil, err
+		}
+	}
+	staticFS := opts.StaticFS
+	if staticFS == nil {
+		sub, err := fs.Sub(embeddedStatic, "static")
+		if err != nil {
+			return nil, fmt.Errorf("load embedded static assets: %w", err)
+		}
+		staticFS = sub
+	}
+
+	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", opts.Port))
+	if err != nil {
+		return nil, fmt.Errorf("listen on loopback: %w", err)
+	}
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return nil, errors.New("unexpected listener address type")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Server{
+		ln:       ln,
+		port:     tcpAddr.Port,
+		token:    token,
+		version:  version,
+		staticFS: staticFS,
+		ctx:      ctx,
+		cancel:   cancel,
+	}
+	s.httpSrv = &http.Server{
+		Handler:           http.HandlerFunc(s.serveHTTP),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          nil,
+	}
+	return s, nil
+}
+
+// URL returns the base URL, for example http://127.0.0.1:43210.
+func (s *Server) URL() string {
+	return "http://127.0.0.1:" + strconv.Itoa(s.port)
+}
+
+// TokenURL returns the browser entry URL including the per-run token.
+func (s *Server) TokenURL() string {
+	return s.URL() + "/?token=" + s.token
+}
+
+// Port returns the bound TCP port.
+func (s *Server) Port() int { return s.port }
+
+// Token returns the per-run auth token.
+func (s *Server) Token() string { return s.token }
+
+// Handler returns the HTTP handler used by the server.
+func (s *Server) Handler() http.Handler { return s.httpSrv.Handler }
+
+// Serve blocks serving requests until Shutdown or Close. It returns nil after
+// a clean shutdown.
+func (s *Server) Serve() error {
+	if err := s.httpSrv.Serve(s.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Shutdown stops accepting connections and waits for active handlers until ctx
+// is done. It also cancels the server context so long-lived streams stop.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.cancel()
+	return s.httpSrv.Shutdown(ctx)
+}
+
+// Close stops the server immediately.
+func (s *Server) Close() error {
+	s.cancel()
+	return s.httpSrv.Close()
+}
+
+func generateToken() (string, error) {
+	buf := make([]byte, 32) // 256-bit token
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate auth token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// serveHTTP applies the checks in protocol order: Host, Origin, then routing
+// (with auth for /v1 except health).
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !s.validHost(r.Host) {
+		writeError(w, http.StatusForbidden, "invalid_host", "Host header is not allowed")
+		return
+	}
+	if origins := r.Header.Values("Origin"); len(origins) > 0 {
+		if len(origins) != 1 || !s.validOrigin(origins[0]) {
+			writeError(w, http.StatusForbidden, "invalid_origin", "Origin header is not allowed")
+			return
+		}
+	}
+
+	path := r.URL.Path
+	switch {
+	case path == "/v1/health":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Version: s.version, Protocol: "v1"})
+	case path == "/v1" || strings.HasPrefix(path, "/v1/"):
+		if !s.authenticated(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
+			return
+		}
+		s.serveAPI(w, r)
+	case path == "/":
+		s.handleRoot(w, r)
+	default:
+		s.serveStatic(w, r)
+	}
+}
+
+// serveAPI dispatches authenticated /v1 endpoints. Session endpoints are added
+// by the following issues; unknown paths return 404.
+func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
+	writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+}
