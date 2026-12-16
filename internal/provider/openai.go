@@ -313,10 +313,8 @@ func (s *openAIStream) readEvent(ctx context.Context) (string, error) {
 			if len(data) > 0 {
 				return strings.Join(data, "\n"), nil
 			}
-		case strings.HasPrefix(trimmed, ":"):
-			// Comment or heartbeat; ignore.
 		default:
-			// event:, id:, retry: and unknown fields; ignore.
+			// Comments (:), event:, id:, retry:, and unknown fields; ignore.
 		}
 		if errors.Is(err, io.EOF) {
 			if len(data) > 0 {
