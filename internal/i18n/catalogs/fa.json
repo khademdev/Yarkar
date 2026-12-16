@@ -1,0 +1,15 @@
+{
+  "app.tagline": "یارکار — عامل کدنویسی هوش مصنوعی، فارسی‌محور",
+  "cli.usage": "استفاده: yarkar [گزینه‌ها] [دستور]",
+  "cli.flag.config": "مسیر فایل تنظیمات",
+  "cli.flag.project": "مسیر ریشهٔ پروژه",
+  "cli.flag.lang": "زبان پاسخ (fa یا en)",
+  "cli.flag.help": "نمایش همین راهنما",
+  "cli.tip_terminal_rtl": "نکته: بعضی ترمینال‌ها فارسی را درست نشان نمی‌دهند. برای نمایش بهتر، از رابط وب استفاده کن.",
+  "cli.server_soon": "حالت سرور و رابط وب در M2 اضافه می‌شود. الان یک دستور بده: yarkar \"...\"",
+  "cli.missing_api_key": "کلید API تنظیم نشده است. متغیر محیطی YARKAR_API_KEY را تنظیم کن.",
+  "cli.approval_prompt": "این تغییر را اعمال کنم؟ [y/N] ",
+  "cli.approval_denied": "اجازه داده نشد.",
+  "cli.cancelled": "لغو شد.",
+  "cli.error": "خطا: %s"
+}
