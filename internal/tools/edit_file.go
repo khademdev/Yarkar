@@ -50,46 +50,56 @@ func (EditFile) Schema() json.RawMessage { return editFileSchema }
 // Permission implements Tool.
 func (EditFile) Permission() PermissionClass { return PermWrite }
 
-// Execute implements Tool.
-func (EditFile) Execute(ctx context.Context, args json.RawMessage, env ToolEnv) (Result, error) {
+// editPlan is a validated edit that has not been written yet.
+type editPlan struct {
+	abs    string
+	rel    string
+	before string
+	after  string
+	diff   string
+	mode   os.FileMode
+}
+
+// plan validates the arguments and reads the file without changing anything.
+func (EditFile) plan(ctx context.Context, args json.RawMessage, env ToolEnv) (editPlan, error) {
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return editPlan{}, err
 	}
 	var a editFileArgs
 	if err := decodeArgs(args, &a); err != nil {
-		return Result{}, err
+		return editPlan{}, err
 	}
 	if a.Old == "" {
-		return Result{}, errors.New("old text must not be empty; edit_file replaces an exact, non-empty match")
+		return editPlan{}, errors.New("old text must not be empty; edit_file replaces an exact, non-empty match")
 	}
 	if a.Old == a.New {
-		return Result{}, errors.New("new text is identical to old text; nothing to change")
+		return editPlan{}, errors.New("new text is identical to old text; nothing to change")
 	}
 
 	abs, rel, err := resolvePath(env.ProjectRoot, a.Path)
 	if err != nil {
-		return Result{}, err
+		return editPlan{}, err
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return Result{}, fmt.Errorf("stat %s: %w", rel, err)
+		return editPlan{}, fmt.Errorf("stat %s: %w", rel, err)
 	}
 	if info.IsDir() {
-		return Result{}, fmt.Errorf("%s is a directory; edit_file only edits text files", rel)
+		return editPlan{}, fmt.Errorf("%s is a directory; edit_file only edits text files", rel)
 	}
 	if !info.Mode().IsRegular() {
-		return Result{}, fmt.Errorf("%s is %v", rel, errNotRegular)
+		return editPlan{}, fmt.Errorf("%s is %v", rel, errNotRegular)
 	}
 	if info.Size() > maxEditBytes {
-		return Result{}, fmt.Errorf("%s is too large to edit (%d bytes, limit %d)", rel, info.Size(), maxEditBytes)
+		return editPlan{}, fmt.Errorf("%s is too large to edit (%d bytes, limit %d)", rel, info.Size(), maxEditBytes)
 	}
 
 	content, err := os.ReadFile(abs)
 	if err != nil {
-		return Result{}, fmt.Errorf("read %s: %w", rel, err)
+		return editPlan{}, fmt.Errorf("read %s: %w", rel, err)
 	}
 	if bytes.IndexByte(content, 0) >= 0 {
-		return Result{}, fmt.Errorf("%s looks like a binary file; edit_file only edits text", rel)
+		return editPlan{}, fmt.Errorf("%s looks like a binary file; edit_file only edits text", rel)
 	}
 
 	eol := "\n"
@@ -103,20 +113,44 @@ func (EditFile) Execute(ctx context.Context, args json.RawMessage, env ToolEnv) 
 	count := strings.Count(before, oldText)
 	switch {
 	case count == 0:
-		return Result{}, fmt.Errorf("old text not found in %s; read the file again and copy the exact text", rel)
+		return editPlan{}, fmt.Errorf("old text not found in %s; read the file again and copy the exact text", rel)
 	case count > 1:
-		return Result{}, fmt.Errorf("old text matched %d times in %s; include more surrounding context so it matches exactly once", count, rel)
+		return editPlan{}, fmt.Errorf("old text matched %d times in %s; include more surrounding context so it matches exactly once", count, rel)
 	}
 
 	after := strings.Replace(before, oldText, newText, 1)
-	if err := writeFileAtomic(abs, []byte(after), info.Mode().Perm()); err != nil {
-		return Result{}, fmt.Errorf("write %s: %w", rel, err)
-	}
+	return editPlan{
+		abs:    abs,
+		rel:    rel,
+		before: before,
+		after:  after,
+		diff:   unifiedDiff(rel, before, after),
+		mode:   info.Mode().Perm(),
+	}, nil
+}
 
-	diff := unifiedDiff(rel, before, after)
+// Preview implements Previewer: it returns the unified diff the edit would
+// apply, without writing anything.
+func (EditFile) Preview(ctx context.Context, args json.RawMessage, env ToolEnv) (kind, text string, err error) {
+	plan, err := (EditFile{}).plan(ctx, args, env)
+	if err != nil {
+		return "", "", err
+	}
+	return "diff", plan.diff, nil
+}
+
+// Execute implements Tool.
+func (EditFile) Execute(ctx context.Context, args json.RawMessage, env ToolEnv) (Result, error) {
+	plan, err := (EditFile{}).plan(ctx, args, env)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := writeFileAtomic(plan.abs, []byte(plan.after), plan.mode); err != nil {
+		return Result{}, fmt.Errorf("write %s: %w", plan.rel, err)
+	}
 	return Result{
-		Output: fmt.Sprintf("edited %s (1 replacement)", rel),
-		Diff:   diff,
+		Output: fmt.Sprintf("edited %s (1 replacement)", plan.rel),
+		Diff:   plan.diff,
 	}, nil
 }
 

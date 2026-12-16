@@ -1,0 +1,491 @@
+// Package agent runs the agent loop: it streams one model completion, runs
+// requested tool calls after the required approval, feeds results back, and
+// repeats until the model returns a final answer.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/khademdev/yarkar/internal/provider"
+	"github.com/khademdev/yarkar/internal/tools"
+)
+
+// DefaultMaxSteps bounds how many provider calls one run may make.
+const DefaultMaxSteps = 16
+
+// Tool result status values reported in ToolResultEvent.
+const (
+	ToolStatusOK     = "ok"
+	ToolStatusError  = "error"
+	ToolStatusDenied = "denied"
+)
+
+// ApprovalRequest describes a tool call that needs the user's permission.
+type ApprovalRequest struct {
+	CallID      string
+	Tool        string
+	Permission  tools.PermissionClass
+	Summary     string
+	PreviewKind string // "diff", "path", or "command"
+	Preview     string
+}
+
+// Approver asks the user for permission and returns whether the call may run.
+// It must return promptly when ctx is done.
+type Approver func(ctx context.Context, req ApprovalRequest) (allow bool, err error)
+
+// ToolResultEvent is the outcome of one tool call, after approval and
+// execution (or denial).
+type ToolResultEvent struct {
+	CallID    string
+	Name      string
+	Status    string
+	Output    string
+	Diff      string
+	Truncated bool
+}
+
+// Callbacks receive streamed progress. Nil callbacks are skipped.
+type Callbacks struct {
+	OnTextDelta         func(delta string)
+	OnMessageCompleted  func(text, finishReason string)
+	OnToolCall          func(call provider.ToolCall)
+	OnApprovalRequested func(req ApprovalRequest)
+	OnApprovalResolved  func(callID string, allow bool)
+	OnToolResult        func(res ToolResultEvent)
+	OnUsage             func(usage provider.Usage, estimated bool)
+}
+
+// Result is the outcome of one successful run.
+type Result struct {
+	// Messages is the full conversation produced by the run, starting with
+	// the user message and ending with the final assistant message.
+	Messages       []provider.Message
+	FinalText      string
+	FinishReason   string
+	Usage          provider.Usage
+	EstimatedUsage bool
+}
+
+// Agent executes one run at a time. Configure it before calling Run; do not
+// mutate it while a run is active.
+type Agent struct {
+	Provider     provider.Provider
+	Model        string
+	Registry     *tools.Registry
+	ProjectRoot  string
+	SystemPrompt string
+	// Approve is required for write, execute, and dangerous tools. When it is
+	// nil, those tools are denied.
+	Approve   Approver
+	Callbacks Callbacks
+	// MaxSteps bounds provider calls per run. Zero means DefaultMaxSteps.
+	MaxSteps int
+}
+
+// Run executes the loop for one user message. It returns ctx.Err() when the
+// context is cancelled, and a provider error when the model call fails.
+func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
+	if a.Provider == nil {
+		return Result{}, errors.New("agent: provider is not set")
+	}
+	registry := a.Registry
+	if registry == nil {
+		registry = tools.NewDefaultRegistry()
+	}
+	maxSteps := a.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = DefaultMaxSteps
+	}
+	env := tools.ToolEnv{ProjectRoot: a.ProjectRoot}
+	schemas := toolSchemas(registry)
+
+	messages := []provider.Message{{Role: provider.RoleUser, Text: userText}}
+	var totalUsage provider.Usage
+	estimated := false
+
+	for step := 0; step < maxSteps; step++ {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		req := provider.Request{
+			Model:    a.Model,
+			System:   a.SystemPrompt,
+			Messages: append([]provider.Message(nil), messages...),
+			Tools:    schemas,
+		}
+		text, calls, usage, finish, gotUsage, err := a.streamOnce(ctx, req)
+		if err != nil {
+			return Result{}, err
+		}
+
+		if gotUsage {
+			totalUsage.InputTokens += usage.InputTokens
+			totalUsage.OutputTokens += usage.OutputTokens
+		} else {
+			estimated = true
+			totalUsage.InputTokens += estimateRequestTokens(req)
+			totalUsage.OutputTokens += estimateOutputTokens(text, calls)
+		}
+
+		if finish == "" {
+			if len(calls) > 0 {
+				finish = provider.FinishToolCalls
+			} else {
+				finish = provider.FinishStop
+			}
+		}
+
+		messages = append(messages, provider.Message{
+			Role:      provider.RoleAssistant,
+			Text:      text,
+			ToolCalls: calls,
+		})
+		if cb := a.Callbacks.OnMessageCompleted; cb != nil {
+			cb(text, finish)
+		}
+
+		if len(calls) == 0 {
+			if cb := a.Callbacks.OnUsage; cb != nil {
+				cb(totalUsage, estimated)
+			}
+			return Result{
+				Messages:       messages,
+				FinalText:      text,
+				FinishReason:   finish,
+				Usage:          totalUsage,
+				EstimatedUsage: estimated,
+			}, nil
+		}
+
+		for _, call := range calls {
+			msg, err := a.runTool(ctx, call, env)
+			if err != nil {
+				return Result{}, err
+			}
+			messages = append(messages, msg)
+		}
+	}
+
+	return Result{}, fmt.Errorf("agent: reached the maximum of %d tool steps without a final answer", maxSteps)
+}
+
+// streamOnce performs one provider call and collects the full assistant turn.
+func (a *Agent) streamOnce(ctx context.Context, req provider.Request) (text string, calls []provider.ToolCall, usage provider.Usage, finish string, gotUsage bool, err error) {
+	stream, err := a.Provider.Stream(ctx, req)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return "", nil, provider.Usage{}, "", false, cerr
+		}
+		return "", nil, provider.Usage{}, "", false, err
+	}
+	defer func() {
+		if cerr := stream.Close(); cerr != nil && err == nil && !errors.Is(cerr, provider.ErrStreamClosed) {
+			err = fmt.Errorf("agent: close stream: %w", cerr)
+		}
+	}()
+
+	byIndex := make(map[int]*callAccumulator)
+	var order []int
+	for {
+		ev, nerr := stream.Next(ctx)
+		if errors.Is(nerr, io.EOF) {
+			break
+		}
+		if nerr != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return "", nil, provider.Usage{}, "", false, cerr
+			}
+			return "", nil, provider.Usage{}, "", false, fmt.Errorf("agent: stream: %w", nerr)
+		}
+		switch ev.Type {
+		case provider.EventTextDelta:
+			text += ev.Text
+			if cb := a.Callbacks.OnTextDelta; cb != nil {
+				cb(ev.Text)
+			}
+		case provider.EventToolCallDelta:
+			d := ev.ToolCall
+			acc := byIndex[d.Index]
+			if acc == nil {
+				acc = &callAccumulator{}
+				byIndex[d.Index] = acc
+				order = append(order, d.Index)
+			}
+			if d.ID != "" {
+				acc.id = d.ID
+			}
+			if d.Name != "" {
+				acc.name = d.Name
+			}
+			acc.args.WriteString(d.Arguments)
+		case provider.EventUsage:
+			usage = ev.Usage
+			gotUsage = true
+		case provider.EventFinish:
+			if ev.FinishReason != "" {
+				finish = ev.FinishReason
+			}
+		}
+	}
+
+	sort.Ints(order)
+	calls = make([]provider.ToolCall, 0, len(order))
+	for _, idx := range order {
+		acc := byIndex[idx]
+		args := strings.TrimSpace(acc.args.String())
+		if args == "" {
+			args = "{}"
+		}
+		calls = append(calls, provider.ToolCall{ID: acc.id, Name: acc.name, Arguments: args})
+	}
+	return text, calls, usage, finish, gotUsage, nil
+}
+
+type callAccumulator struct {
+	id   string
+	name string
+	args strings.Builder
+}
+
+// runTool executes one tool call with permission checks and returns the tool
+// message to add to the conversation. An error return aborts the run (for
+// example cancellation or an approval callback failure); tool failures are
+// returned to the model as structured tool messages instead.
+func (a *Agent) runTool(ctx context.Context, call provider.ToolCall, env tools.ToolEnv) (provider.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return provider.Message{}, err
+	}
+	if cb := a.Callbacks.OnToolCall; cb != nil {
+		cb(call)
+	}
+	toolMsg := func(content string, isErr bool) provider.Message {
+		return provider.Message{
+			Role: provider.RoleTool,
+			ToolResult: &provider.ToolResult{
+				CallID:  call.ID,
+				Name:    call.Name,
+				Content: content,
+				IsError: isErr,
+			},
+		}
+	}
+	fail := func(status, msg string) provider.Message {
+		content := encodeToolError(msg, nil)
+		a.emitToolResult(ToolResultEvent{CallID: call.ID, Name: call.Name, Status: status, Output: content})
+		return toolMsg(content, true)
+	}
+
+	registry := a.Registry
+	if registry == nil {
+		registry = tools.NewDefaultRegistry()
+	}
+	tool, ok := registry.Get(call.Name)
+	if !ok {
+		content := encodeToolError(
+			fmt.Sprintf("unknown tool %q", call.Name),
+			map[string]any{"available_tools": registry.Names()},
+		)
+		a.emitToolResult(ToolResultEvent{CallID: call.ID, Name: call.Name, Status: ToolStatusError, Output: content})
+		return toolMsg(content, true), nil
+	}
+
+	args := json.RawMessage(call.Arguments)
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	if !json.Valid(args) {
+		return fail(ToolStatusError, fmt.Sprintf("arguments for tool %q are not valid JSON; send a JSON object", tool.Name())), nil
+	}
+
+	previewKind := "path"
+	preview := pathPreview(args)
+	if p, ok := tool.(tools.Previewer); ok {
+		kind, text, perr := p.Preview(ctx, args, env)
+		if perr != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return provider.Message{}, cerr
+			}
+			return fail(ToolStatusError, perr.Error()), nil
+		}
+		previewKind, preview = kind, text
+	}
+
+	permission := tool.Permission()
+	if permission != tools.PermRead {
+		req := ApprovalRequest{
+			CallID:      call.ID,
+			Tool:        tool.Name(),
+			Permission:  permission,
+			Summary:     approvalSummary(tool.Name(), args),
+			PreviewKind: previewKind,
+			Preview:     preview,
+		}
+		if cb := a.Callbacks.OnApprovalRequested; cb != nil {
+			cb(req)
+		}
+		allow := false
+		if a.Approve != nil {
+			var aerr error
+			allow, aerr = a.Approve(ctx, req)
+			if aerr != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					return provider.Message{}, cerr
+				}
+				return provider.Message{}, fmt.Errorf("agent: approval for %s: %w", tool.Name(), aerr)
+			}
+		}
+		if cb := a.Callbacks.OnApprovalResolved; cb != nil {
+			cb(call.ID, allow)
+		}
+		if !allow {
+			content := encodeToolError(
+				fmt.Sprintf("permission denied for tool %q; the user did not allow this action", tool.Name()),
+				map[string]any{"hint": "Do not retry the same action. Ask the user what they want instead."},
+			)
+			a.emitToolResult(ToolResultEvent{CallID: call.ID, Name: tool.Name(), Status: ToolStatusDenied, Output: content})
+			return toolMsg(content, true), nil
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return provider.Message{}, err
+	}
+	result, err := tool.Execute(ctx, args, env)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return provider.Message{}, cerr
+		}
+		return fail(ToolStatusError, err.Error()), nil
+	}
+
+	a.emitToolResult(ToolResultEvent{
+		CallID:    call.ID,
+		Name:      tool.Name(),
+		Status:    ToolStatusOK,
+		Output:    result.Output,
+		Diff:      result.Diff,
+		Truncated: result.Truncated,
+	})
+	return toolMsg(result.Output, false), nil
+}
+
+func (a *Agent) emitToolResult(ev ToolResultEvent) {
+	if cb := a.Callbacks.OnToolResult; cb != nil {
+		cb(ev)
+	}
+}
+
+func toolSchemas(registry *tools.Registry) []provider.ToolSchema {
+	list := registry.List()
+	out := make([]provider.ToolSchema, 0, len(list))
+	for _, t := range list {
+		out = append(out, provider.ToolSchema{
+			Name:        t.Name(),
+			Description: t.Description(),
+			Parameters:  t.Schema(),
+		})
+	}
+	return out
+}
+
+// encodeToolError returns a JSON object the model can read and act on.
+func encodeToolError(msg string, extra map[string]any) string {
+	m := make(map[string]any, len(extra)+1)
+	m["error"] = msg
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Sprintf(`{"error":%q}`, msg)
+	}
+	return string(b)
+}
+
+// pathPreview extracts the path argument for a preview when a tool has no
+// Previewer.
+func pathPreview(args json.RawMessage) string {
+	var v struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(args, &v); err == nil {
+		return v.Path
+	}
+	return ""
+}
+
+// approvalSummary builds a short human-readable line for the approval prompt.
+func approvalSummary(toolName string, args json.RawMessage) string {
+	path := pathPreview(args)
+	if path == "" {
+		return toolName
+	}
+	switch toolName {
+	case "edit_file":
+		return "Edit " + path
+	default:
+		return toolName + " " + path
+	}
+}
+
+// estimateRequestTokens approximates input tokens for a request. ASCII text
+// uses about four characters per token; non-ASCII text (for example Persian)
+// counts as one token per character.
+func estimateRequestTokens(req provider.Request) int {
+	total := estimateTokens(req.System)
+	for _, m := range req.Messages {
+		total += 4
+		total += estimateTokens(m.Text)
+		for _, tc := range m.ToolCalls {
+			total += estimateTokens(tc.Name) + estimateTokens(tc.Arguments)
+		}
+		if m.ToolResult != nil {
+			total += estimateTokens(m.ToolResult.Name) + estimateTokens(m.ToolResult.Content)
+		}
+	}
+	for _, t := range req.Tools {
+		total += estimateTokens(t.Name) + estimateTokens(t.Description) + estimateTokens(string(t.Parameters))
+	}
+	if total == 0 {
+		total = 1
+	}
+	return total
+}
+
+func estimateOutputTokens(text string, calls []provider.ToolCall) int {
+	total := estimateTokens(text)
+	for _, c := range calls {
+		total += estimateTokens(c.Name) + estimateTokens(c.Arguments)
+	}
+	if total == 0 {
+		total = 1
+	}
+	return total
+}
+
+func estimateTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	ascii, nonASCII := 0, 0
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			ascii++
+		} else {
+			nonASCII++
+		}
+	}
+	n := ascii/4 + nonASCII
+	if n == 0 {
+		n = 1
+	}
+	return n
+}
