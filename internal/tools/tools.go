@@ -52,6 +52,13 @@ type Tool interface {
 	Execute(ctx context.Context, args json.RawMessage, env ToolEnv) (Result, error)
 }
 
+// Previewer is implemented by tools that can show a preview (for example a
+// unified diff) before the user approves the call. Preview must not change
+// files.
+type Previewer interface {
+	Preview(ctx context.Context, args json.RawMessage, env ToolEnv) (kind, text string, err error)
+}
+
 // Registry holds tools by name. It is safe for concurrent reads and is built
 // at startup; Register exists so future plugin or MCP tools can be added
 // without refactoring the agent loop.
