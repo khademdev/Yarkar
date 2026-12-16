@@ -1,0 +1,26 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/bin/
+/dist/
+/yarkar
+/yarkar.exe
+
+# Test output
+*.test
+*.out
+coverage.*
+
+# Local configuration and secrets
+.env
+.env.*
+*.local
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
