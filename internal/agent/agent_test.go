@@ -116,7 +116,7 @@ func TestRunToolCallLoop(t *testing.T) {
 	writeFile(t, root, "a.txt", "hello world\n")
 	mock := provider.NewMock(
 		provider.MockResponse{Events: []provider.Event{
-			textEvent("می‌خوانم."),
+			textEvent("می200cخوانم."),
 			toolCallEvent(0, "call_1", "read_file", `{"path":"a.txt"}`),
 			finishEvent(provider.FinishToolCalls),
 			usageEvent(20, 8),
@@ -271,7 +271,7 @@ func TestRunEditFileApprovalDeny(t *testing.T) {
 			finishEvent(provider.FinishToolCalls),
 		}},
 		provider.MockResponse{Events: []provider.Event{
-			textEvent("باشه، تغییر نمی‌دهم."),
+			textEvent("باشه، تغییر نمی200cدهم."),
 			finishEvent(provider.FinishStop),
 		}},
 	)
@@ -293,7 +293,7 @@ func TestRunEditFileApprovalDeny(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if res.FinalText != "باشه، تغییر نمی‌دهم." {
+	if res.FinalText != "باشه، تغییر نمی200cدهم." {
 		t.Errorf("FinalText = %q", res.FinalText)
 	}
 	if resolved == nil || *resolved {
