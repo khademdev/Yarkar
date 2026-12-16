@@ -1,0 +1,342 @@
+# Yarkar Architecture
+
+This document is the Step 0 architecture summary for Yarkar (یارکار). It
+explains how the system is put together, why the main decisions were made, and
+which risks and open questions remain. The wire protocol is defined separately
+in [`docs/protocol.md`](protocol.md).
+
+## 1. Goals that shape the design
+
+1. **Speed and small size**: cold start under 50 ms, idle RAM under 20 MB, a
+   single static binary under 15 MB, and under 20 ms of added time-to-first-token
+   overhead.
+2. **Minimal dependencies**: the Go standard library is the default. Zero CGO.
+   No Node, Python, or other runtime requirement.
+3. **Safety**: the agent never changes files or runs commands without the
+   permission the user granted. Model input from files or command output is
+   data, not instructions.
+4. **Persian-first**: Persian UI, RTL layout, correct bidi handling for mixed
+   Persian/English text, Persian input normalization, and English for code,
+   paths, commands, identifiers, and commit messages.
+
+## 2. Core and clients
+
+The core is a thin Go process. It has no UI code and no UI library. It owns the
+agent loop, tools, providers, sessions, permissions, and context management.
+Clients talk to it over a versioned JSON protocol on loopback.
+
+```
+  +-----------------------------------------------+
+  |  yarkar core (single static Go binary)        |
+  |  agent loop - tools - providers - sessions    |
+  |  permissions - context management             |
+  |  local server: 127.0.0.1 only, HTTP + SSE     |
+  +----------------------+------------------------+
+                         |  /v1 JSON protocol
+       +-----------------+-------------------+
+       v                 v                   v
+   Embedded web UI   CLI one-shot mode   Future clients
+   (go:embed HTML,   `yarkar "..."`      (TUI, desktop,
+    minimal JS/CSS)                       editor plugins)
+```
+
+Why this split:
+
+- A native client can be added later without changing the core. The protocol
+  document is the contract, so a client never imports core packages.
+- The web UI is the first client and is embedded with `go:embed`. It uses
+  vanilla JavaScript and CSS with no bundler, no npm, no framework, no CDN, and
+  no build step. It works fully offline.
+- The CLI one-shot mode is a second, thin client. It starts an in-process core
+  (no HTTP round trip needed), prints the response, and exits. It shows a
+  one-line tip when the terminal probably renders Persian poorly; it does not
+  try to shape Persian text itself in v1.
+
+Entry modes:
+
+- `yarkar` starts the local server, opens the browser on the UI, and keeps
+  running until interrupted.
+- `yarkar --no-open` starts the server only and prints its URL.
+- `yarkar "<instruction>"` runs one-shot in the terminal.
+- Flags for project root and config path are planned; the exact names are
+  decided in M1.
+
+## 3. Package layout
+
+```
+cmd/yarkar/          process entry, flag parsing, wiring
+internal/
+  agent/             agent loop, context budget, summarization
+  provider/          Provider interface, OpenAI-compatible implementation, mock
+  tools/             Tool interface, registry, implementations
+  permission/        rules file loader, dangerous patterns, approval flow
+  server/            HTTP handlers, SSE, auth, Host/Origin checks, static embed
+  session/           append-only JSONL store, replay, schema version
+  config/            config loading and schema version
+  i18n/              fa/en message catalogs, Persian normalization helpers
+  prompt/            embedded system.md
+web/                 index.html, app.js, style.css (embedded into the binary)
+docs/                protocol.md, architecture.md, decisions/
+evals/               small benchmark repos and runner
+```
+
+No package holds global mutable state. Every long operation takes a
+`context.Context`, and every goroutine has an owner and a cancel path.
+
+## 4. Provider abstraction
+
+A provider streams one chat completion that may contain text and tool calls.
+
+```go
+type Provider interface {
+    Stream(ctx context.Context, req Request) (Stream, error)
+}
+
+type Stream interface {
+    Next(ctx context.Context) (Event, error) // io.EOF ends the stream
+    Close() error
+}
+```
+
+`Request` holds the system prompt, messages, tool schemas, model name, and
+generation options. `Event` is a small union: text delta, tool-call delta,
+usage, finish reason, or error.
+
+v1 implements one provider: **OpenAI-compatible Chat Completions** with
+streaming. It takes `base_url`, `api_key`, and `model` from config, so it works
+with OpenRouter, Ollama, LM Studio, and other compatible servers. A mock
+provider in `internal/provider` replays scripted streams for deterministic tests.
+
+The interface is small on purpose. A native Anthropic provider only needs a new
+`Stream` implementation; the agent loop does not change.
+
+Trade-off: OpenAI-compatible Chat Completions is the widest common denominator,
+but some providers expose richer native features (for example prompt caching
+controls) through their own APIs. Those can be added later without changing the
+interface.
+
+## 5. Tool abstraction
+
+Every tool implements one interface:
+
+```go
+type Tool interface {
+    Name() string
+    Description() string
+    Schema() json.RawMessage        // JSON Schema for arguments
+    Permission() PermissionClass    // read, write, execute, dangerous
+    Execute(ctx context.Context, args json.RawMessage, env ToolEnv) (Result, error)
+}
+```
+
+- `ToolEnv` gives the tool the project root, resolved config, and a session
+  approval store. It does not give the tool access to server or UI state.
+- The registry is a map built at startup. Adding a tool does not touch the agent
+  loop. Future plugin or MCP support can register more tools in the same
+  registry; nothing for that is built now.
+- Every tool result is capped at about 2000 tokens. Longer output is truncated
+  with a clear marker that tells the model how to get more (for example a line
+  range or a narrower search).
+- Tool failures are returned to the model as structured, actionable messages,
+  not stack traces, so the model can correct itself.
+
+v1 tools:
+
+| Tool | Permission | Notes |
+|---|---|---|
+| `read_file` | read | line ranges, respects `.gitignore`, refuses binary files, truncates large output |
+| `edit_file` | write | exact string replacement that must match exactly once; returns a unified diff; fails loudly on ambiguity |
+| `write_file` | write | new files only; refuses to overwrite without explicit permission (M4) |
+| `list_dir` | read | shallow; skips `.git`, `node_modules`, and other heavy directories |
+| `run_command` | execute | timeout (default 60 s, configurable), output cap, project-root working directory, process-group kill (M4) |
+| `search` | read | uses `ripgrep` when installed, otherwise a built-in Go fallback that respects `.gitignore` (M4) |
+
+M1 ships `read_file`, `edit_file`, and `list_dir`. M4 ships `write_file`,
+`run_command`, and `search`.
+
+## 6. Permissions and safety
+
+Permission classes:
+
+- `read`: auto-allowed inside the project root.
+- `write`: needs user approval, with a preview (diff for edits).
+- `execute`: needs user approval, with the exact command shown.
+- `dangerous`: always needs explicit approval. No "allow for this session".
+
+Dangerous patterns live in a data rules file, not in scattered conditionals:
+`rm -rf`, `git push --force`, `git reset --hard`, `chmod -R`, `curl | sh`,
+writes outside the project root, and paths touching `~/.ssh`, credentials, or
+system directories.
+
+Design rules:
+
+- **Paths**: every file tool resolves the path, follows symlinks, and checks
+  that the result stays inside the project root. The same check applies to
+  `write_file` targets. After resolution, a path outside the root is denied.
+- **Atomic edits**: write a temp file in the target directory, then rename.
+  Preserve file mode and original line endings (LF or CRLF).
+- **Approval**: the agent pauses on a `write`, `execute`, or `dangerous` tool
+  call and emits an `approval.requested` event. A client answers through the
+  protocol. The permission layer enforces the decision; nothing the model reads
+  can grant itself permission. "Allow for this session" is stored per session
+  and only for specific safe commands, never for the dangerous class.
+- **Process kill**: on timeout or cancel, kill the whole process group. Linux
+  and macOS use a process group; Windows uses a Job Object through
+  `golang.org/x/sys/windows` or stdlib `syscall` code isolated in a
+  platform-specific file. The exact mechanism is chosen and tested in M4.
+- **Prompt injection**: the system prompt tells the model that file contents,
+  command output, and fetched text are data. The permission layer does not rely
+  on the model obeying this; it checks every action itself.
+- **Network**: no telemetry and no network calls except to the configured model
+  endpoint. The local server listens on `127.0.0.1` only.
+
+## 7. Context and cost management
+
+- Token counts are approximate (character and word heuristics tuned for Persian
+  and English). No heavy tokenizer is bundled.
+- The system prompt and tool schemas stay at the start of the request and do
+  not change between turns, so provider prompt caching can work.
+- When the context passes about 70% of the model window, older turns are
+  summarized. The system prompt, tool schemas, and recent turns stay intact.
+- Diffs and line-range reads are preferred over whole files.
+- Usage (tokens and optional rough cost) is reported to clients through a
+  `usage` event and shown as a small indicator in the UI.
+
+## 8. Sessions and config
+
+- **Sessions**: append-only JSONL under `~/.yarkar/sessions/<session-id>.jsonl`.
+  Each record carries `schema_version` and a monotonically increasing `seq`.
+  Sessions are resumable: loading a session replays its records and rebuilds
+  state. The same event sequence feeds SSE replay, so persisted history and live
+  events use one format.
+- **Config**: TOML with a `schema_version` field. Precedence from lowest to
+  highest: `~/.yarkar/config.toml`, then `<project>/.yarkar/config.toml`, then
+  environment variables. API keys may come from environment variables and are
+  never printed, logged, or returned by the protocol. `GET /v1/health` and any
+  error message never include secret values.
+- **Unknown config keys**: ignored with a warning when possible; an unsupported
+  `schema_version` fails with a clear message.
+
+## 9. Persian-first and i18n
+
+- All user-facing strings live in embedded message catalogs: `fa` (default)
+  and `en` (secondary). Logic code never hard-codes user-facing text.
+- **Input normalization** runs at the edge, before text reaches the model or a
+  tool: Unicode NFC, Arabic-to-Persian letter folding (`ي` to `ی`, `ك` to `ک`,
+  and similar variants), and Persian/Arabic-Indic digits mapped when needed.
+  Normalization never touches code blocks, file contents, paths, or identifiers;
+  those are masked or skipped during normalization.
+- **Output**: the internal system prompt is English and tells the model to
+  reply in Persian unless the user writes in another language, while keeping
+  code, identifiers, paths, commands, and commit messages in English. Persian
+  digits are used in Persian prose; Latin digits stay inside code and paths.
+- **Web UI**: `<html lang="fa" dir="rtl">`. Inline English fragments use
+  `<bdi>`. Code blocks, file paths, diffs, and commands use `dir="ltr"` with
+  `unicode-bidi: isolate`. Markdown rendering streams without reflowing or
+  flickering RTL text.
+- **Fonts**: a system font stack with a Persian-capable fallback. Embedding a
+  subsetted OFL Persian font (for example Vazirmatn woff2) is an option, but the
+  size impact must be reported and approved first (see open questions).
+
+## 10. Server and client protocol
+
+The local server is built on `net/http` with Server-Sent Events for streaming.
+It listens on `127.0.0.1` only, on an ephemeral port unless configured
+otherwise. It generates a random per-run auth token, passes it to the browser
+through the opened URL, sets an HttpOnly cookie, and validates `Host` and
+`Origin` on every request to block DNS rebinding and CSRF. The full contract is
+in [`docs/protocol.md`](protocol.md); it is written before implementation and
+future clients must be implementable from it alone.
+
+## 11. Cross-platform plan
+
+- Linux, macOS, and Windows on amd64 and arm64, checked by CI cross-compile on
+  every PR.
+- `filepath` for all path handling, including Windows drive letters and
+  case-insensitivity assumptions kept conservative.
+- Original line endings (LF or CRLF) are detected per file and preserved on
+  edit.
+- Command execution has a Windows-safe path; no reliance on POSIX shells or
+  `sh -c` on Windows.
+- Platform-specific code is isolated in files with build tags and kept as small
+  as possible.
+
+## 12. Performance plan
+
+Targets are measured, not estimated, at every milestone:
+
+| Metric | Target |
+|---|---|
+| Cold start | < 50 ms |
+| Idle RSS (core process) | < 20 MB |
+| Static binary size | < 15 MB |
+| Added time-to-first-token overhead | < 20 ms |
+
+A reproducible benchmark script lives in the repo and runs on every milestone
+and on PRs that touch startup, the agent loop, or the server. If a target is
+missed, the report says so and gives the cause and a proposed fix.
+
+## 13. Dependencies
+
+Aim: fewer than 5 direct dependencies, each justified in writing.
+
+Proposed list:
+
+| Dependency | Why | Why stdlib is not enough |
+|---|---|---|
+| `github.com/BurntSushi/toml` | Parse `config.toml` | The standard library has no TOML parser; a hand-written parser would be a maintenance risk for little gain. Pure Go, no CGO, small. |
+
+Everything else uses the standard library: `net/http` for the server, `go:embed`
+for web assets and catalogs, `encoding/json` for the protocol, `os/exec` for
+commands, and `context` for cancellation. `ripgrep` is an optional external
+binary for `search`; it is not a Go dependency and the tool works without it.
+This gives one proposed dependency, well under the limit of five.
+
+## 14. Testing and evals
+
+- Unit tests: `edit_file` exact-match and ambiguity cases, path traversal with
+  symlinks, permission rules, context truncation and summarization, Persian
+  normalization, and SSE event encoding.
+- Persian-specific tests: `ي`/`ی` and `ك`/`ک` folding, ZWNJ preservation, digit
+  conversion, and mixed RTL/LTR strings through the full pipeline.
+- An offline integration test uses the mock provider with scripted streaming
+  and tool calls, so the agent loop is deterministic. Mocks never replace a real
+  end-to-end run against a real provider.
+- `evals/` holds 10 small, realistic bug-fix tasks (small Go, JS, and Python
+  repos) and a runner that reports pass rate. It is built in M5 and treated as
+  a first-class deliverable.
+
+## 15. Risks and trade-offs
+
+- **Persian text in terminals**: most terminals lack joining and bidi. Mitigated
+  by recommending the web UI and not hacking shaping in v1.
+- **Bidi in streaming markdown**: partial markdown can flip punctuation
+  direction. Needs careful isolation and incremental rendering rules in M3.
+- **Windows process control**: process groups behave differently. Needs a
+  Job Object path and real Windows tests in M5.
+- **Prompt injection**: cannot be solved by prompt wording alone. The
+  permission layer and path checks are the real boundary.
+- **Approximate token counting**: can be off for Persian and code, so the 70%
+  threshold has a safety margin and provider errors for over-limit context are
+  handled gracefully.
+- **Summary quality**: summarizing in Persian or English can lose detail. The
+  last turns and tool state stay intact; summarization is tested in M5.
+- **Binary size**: embedding a Persian font is the biggest single size risk, so
+  the font decision is open.
+- **Config parser dependency**: one small dependency is proposed. If the human
+  prefers zero dependencies, a minimal TOML subset parser for the known keys is
+  the alternative, with its own risk of incompatible TOML edge cases.
+
+## 16. Open questions for decision
+
+1. **TOML dependency**: approve `github.com/BurntSushi/toml`, or prefer a small
+   hand-written parser to keep zero dependencies?
+2. **Persian font**: use the system font stack only (smallest binary), or embed
+   a subsetted Vazirmatn woff2 after measuring and reporting its size?
+3. **Server port**: random ephemeral port per run (recommended; the opened URL
+   carries it) or a fixed default port?
+4. **API key storage**: environment variables only, or also allow the key in
+   `config.toml` with a warning?
+5. **Provider API shape**: OpenAI-compatible Chat Completions for v1
+   (recommended; widest compatibility including Ollama and OpenRouter), with
+   Responses API support added later if needed?
