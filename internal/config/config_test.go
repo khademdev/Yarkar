@@ -253,3 +253,33 @@ func TestEmptyAPIKeyInString(t *testing.T) {
 		t.Errorf("String() = %q, want <unset>", cfg.String())
 	}
 }
+
+func TestEmptyEnvValuesAreIgnored(t *testing.T) {
+	home := writeConfig(t, t.TempDir(), "schema_version = 1\nmodel = \"file-model\"\nbase_url = \"https://file.example/v1\"\nlang = \"en\"\n")
+	env := []string{
+		EnvModel + "=",
+		EnvBaseURL + "=",
+		EnvLang + "=",
+		EnvPort + "=",
+		EnvAPIKey + "=",
+	}
+	cfg, err := Load(LoadOptions{HomeDir: home, ProjectDir: t.TempDir(), Env: env})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Model != "file-model" || cfg.BaseURL != "https://file.example/v1" || cfg.Lang != "en" {
+		t.Errorf("empty env values overrode file config: %+v", cfg)
+	}
+	if cfg.APIKey != "" {
+		t.Errorf("APIKey = %q, want empty", cfg.APIKey)
+	}
+
+	// Whitespace-only port is also ignored.
+	cfg, err = Load(LoadOptions{HomeDir: home, ProjectDir: t.TempDir(), Env: []string{EnvPort + "=   "}})
+	if err != nil {
+		t.Fatalf("Load whitespace port: %v", err)
+	}
+	if cfg.Port != 0 {
+		t.Errorf("Port = %d, want 0", cfg.Port)
+	}
+}
