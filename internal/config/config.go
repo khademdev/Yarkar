@@ -172,7 +172,9 @@ func loadFile(path string, cfg *Config, required bool) error {
 	return nil
 }
 
-// applyEnv overrides cfg with variables present in env.
+// applyEnv overrides cfg with non-empty variables present in env. Empty
+// values are ignored so an exported-but-empty variable does not erase a value
+// from a config file.
 func applyEnv(cfg *Config, env []string) error {
 	vars := make(map[string]string, len(env))
 	for _, entry := range env {
@@ -182,19 +184,19 @@ func applyEnv(cfg *Config, env []string) error {
 		}
 		vars[key] = value
 	}
-	if v, ok := vars[EnvBaseURL]; ok {
+	if v := vars[EnvBaseURL]; v != "" {
 		cfg.BaseURL = v
 	}
-	if v, ok := vars[EnvAPIKey]; ok {
+	if v := vars[EnvAPIKey]; v != "" {
 		cfg.APIKey = v
 	}
-	if v, ok := vars[EnvModel]; ok {
+	if v := vars[EnvModel]; v != "" {
 		cfg.Model = v
 	}
-	if v, ok := vars[EnvLang]; ok {
+	if v := vars[EnvLang]; v != "" {
 		cfg.Lang = v
 	}
-	if v, ok := vars[EnvPort]; ok {
+	if v := vars[EnvPort]; strings.TrimSpace(v) != "" {
 		port, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil {
 			return fmt.Errorf("invalid %s: must be an integer between 0 and 65535", EnvPort)
