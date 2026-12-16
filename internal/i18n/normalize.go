@@ -1,19 +1,20 @@
 package i18n
 
-import "strings"
+import (
+	"strings"
+
+	"golang.org/x/text/unicode/norm"
+)
 
 // Normalize prepares user input before it reaches the model or a tool. It
-// folds Arabic letter variants to Persian forms (ي→ی, ك→ک, ى→ی) and maps
-// Persian and Arabic-Indic digits to ASCII digits. ZWNJ (U+200C) and all other
-// characters are kept as-is. Text inside fenced code blocks and inline code
-// spans is copied untouched so code, paths, and identifiers are never changed.
+// applies Unicode NFC, folds Arabic letter variants to Persian forms
+// (ي→ی, ك→ک, ى→ی), and maps Persian and Arabic-Indic digits to ASCII digits.
+// ZWNJ (U+200C) and all other characters are kept as-is. Text inside fenced
+// code blocks and inline code spans is copied untouched so code, paths, and
+// identifiers are never changed.
 //
 // Line endings are preserved. Inline code spans are line-scoped, matching how
 // the agent receives single-line instructions.
-//
-// Full Unicode NFC composition is not applied here yet; it is tracked in
-// issue #14 because the standard library has no normalizer. Normal Persian
-// keyboard input is already NFC.
 func Normalize(input string) string {
 	if input == "" {
 		return input
@@ -135,9 +136,10 @@ func findClosingBackticks(s string, start, n int) int {
 	return -1
 }
 
-// normalizeText folds Arabic letter variants and converts Persian/Arabic-Indic
-// digits to ASCII.
+// normalizeText applies NFC, folds Arabic letter variants, and converts
+// Persian/Arabic-Indic digits to ASCII.
 func normalizeText(s string) string {
+	s = norm.NFC.String(s)
 	if !needsNormalization(s) {
 		return s
 	}

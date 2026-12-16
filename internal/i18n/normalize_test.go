@@ -91,6 +91,29 @@ func TestNormalizeInlineCodeUntouched(t *testing.T) {
 	}
 }
 
+func TestNormalizeNFCComposesDecomposedText(t *testing.T) {
+	// alef + combining hamza above -> أ (U+0623); alef + combining madda -> آ;
+	// yeh + combining hamza above -> ئ (U+0626).
+	decomposed := "ا\u0654حمد و ا\u0653ب و ي\u0654"
+	want := "أحمد و آب و ئ"
+	if got := Normalize(decomposed); got != want {
+		t.Errorf("Normalize(decomposed) = %q (% x), want %q (% x)", got, []byte(got), want, []byte(want))
+	}
+	// Normalizing already-composed text is a no-op for the composed forms.
+	if got := Normalize(want); got != want {
+		t.Errorf("Normalize(NFC text) = %q, want %q", got, want)
+	}
+}
+
+func TestNormalizeNFCLeavesCodeUntouched(t *testing.T) {
+	decomposed := "ا\u0654"
+	in := "متن ا\u0654\n`" + decomposed + "`\n```\n" + decomposed + "\n```\n"
+	want := "متن أ\n`" + decomposed + "`\n```\n" + decomposed + "\n```\n"
+	if got := Normalize(in); got != want {
+		t.Errorf("Normalize = %q (% x), want %q (% x)", got, []byte(got), want, []byte(want))
+	}
+}
+
 func TestNormalizePreservesLineEndingsAndEmpty(t *testing.T) {
 	if got := Normalize(""); got != "" {
 		t.Errorf("Normalize(\"\") = %q", got)
