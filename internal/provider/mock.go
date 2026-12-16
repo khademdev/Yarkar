@@ -15,6 +15,11 @@ type MockResponse struct {
 	// ErrAt is the number of Events to emit before Next returns Err. Zero
 	// means the error is returned before the first event.
 	ErrAt int
+	// Gate, when non-nil, blocks Next before emitting Events[GateAt] (or EOF
+	// when GateAt == len(Events)) until Gate is closed or ctx is done. It lets
+	// tests pause a stream mid-flight.
+	Gate   chan struct{}
+	GateAt int
 }
 
 // Mock is a deterministic in-memory Provider for tests. Each Stream call
@@ -68,6 +73,13 @@ func (s *mockStream) Next(ctx context.Context) (Event, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return Event{}, err
+	}
+	if s.resp.Gate != nil && s.index == s.resp.GateAt {
+		select {
+		case <-s.resp.Gate:
+		case <-ctx.Done():
+			return Event{}, ctx.Err()
+		}
 	}
 	if s.resp.Err != nil && s.index >= s.resp.ErrAt {
 		return Event{}, s.resp.Err

@@ -61,7 +61,9 @@ func openSSE(t *testing.T, url string, header http.Header) *sseStream {
 		done:   make(chan error, 1),
 	}
 	go func() {
-		s.done <- parseSSE(resp.Body, s.frames)
+		err := parseSSE(resp.Body, s.frames)
+		close(s.frames)
+		s.done <- err
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -108,7 +110,10 @@ func (s *sseStream) nextEvent(t *testing.T) sseFrame {
 	t.Helper()
 	for {
 		select {
-		case f := <-s.frames:
+		case f, ok := <-s.frames:
+			if !ok {
+				t.Fatal("SSE stream closed while waiting for an event")
+			}
 			if f.retry != "" && f.event == "" && f.data == "" {
 				if f.retry != "2000" {
 					t.Errorf("retry = %q, want 2000", f.retry)
@@ -130,7 +135,10 @@ func (s *sseStream) nextHeartbeat(t *testing.T) {
 	t.Helper()
 	for {
 		select {
-		case f := <-s.frames:
+		case f, ok := <-s.frames:
+			if !ok {
+				t.Fatal("SSE stream closed while waiting for a heartbeat")
+			}
 			if f.retry != "" && f.comment == "" {
 				if f.retry != "2000" {
 					t.Errorf("retry = %q, want 2000", f.retry)

@@ -22,14 +22,19 @@ type sseEnvelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// appendEvent persists an event and then broadcasts it to live subscribers.
-// The returned event carries its assigned seq and ts.
-func (s *Server) appendEvent(sessionID, eventType string, data any) (session.Event, error) {
+// persistEvent appends an event to the session store without broadcasting it.
+func (s *Server) persistEvent(sessionID, eventType string, data any) (session.Event, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return session.Event{}, fmt.Errorf("encode event data: %w", err)
 	}
-	ev, err := s.store.AppendEvent(sessionID, eventType, raw)
+	return s.store.AppendEvent(sessionID, eventType, raw)
+}
+
+// appendEvent persists an event and then broadcasts it to live subscribers.
+// The returned event carries its assigned seq and ts.
+func (s *Server) appendEvent(sessionID, eventType string, data any) (session.Event, error) {
+	ev, err := s.persistEvent(sessionID, eventType, data)
 	if err != nil {
 		return session.Event{}, err
 	}
