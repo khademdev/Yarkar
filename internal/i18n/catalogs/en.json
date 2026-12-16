@@ -1,0 +1,15 @@
+{
+  "app.tagline": "Yarkar — Persian-first AI coding agent",
+  "cli.usage": "Usage: yarkar [options] [instruction]",
+  "cli.flag.config": "Path to the config file",
+  "cli.flag.project": "Project root path",
+  "cli.flag.lang": "Reply language (fa or en)",
+  "cli.flag.help": "Show this help",
+  "cli.tip_terminal_rtl": "Tip: some terminals do not render Persian well. Use the web UI for better display.",
+  "cli.server_soon": "Server mode and the web UI arrive in M2. Give a one-shot instruction now: yarkar \"...\"",
+  "cli.missing_api_key": "No API key is set. Set the YARKAR_API_KEY environment variable.",
+  "cli.approval_prompt": "Apply this change? [y/N] ",
+  "cli.approval_denied": "Permission denied.",
+  "cli.cancelled": "Cancelled.",
+  "cli.error": "Error: %s"
+}
