@@ -51,6 +51,11 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, errorEnvelope{Error: apiError{Code: code, Message: message}})
 }
 
+// writeErrorDetails writes an error envelope with a details object.
+func writeErrorDetails(w http.ResponseWriter, status int, code, message string, details any) {
+	writeJSON(w, status, errorEnvelope{Error: apiError{Code: code, Message: message, Details: details}})
+}
+
 // methodNotAllowed writes 405 with an Allow header.
 func methodNotAllowed(w http.ResponseWriter, allow string) {
 	w.Header().Set("Allow", allow)

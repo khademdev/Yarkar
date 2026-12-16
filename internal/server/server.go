@@ -16,9 +16,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/khademdev/yarkar/internal/prompt"
+	"github.com/khademdev/yarkar/internal/provider"
 	"github.com/khademdev/yarkar/internal/session"
+	"github.com/khademdev/yarkar/internal/tools"
 )
 
 // DefaultVersion is reported by GET /v1/health when Options.Version is empty.
@@ -41,23 +45,41 @@ type Options struct {
 	ProjectRoot string
 	Heartbeat   time.Duration
 	SendTimeout time.Duration
+
+	// Run dependencies. Provider is required to start runs; Model, Registry,
+	// SystemPrompt, and MaxSteps have defaults.
+	Provider     provider.Provider
+	Model        string
+	Registry     *tools.Registry
+	SystemPrompt string
+	MaxSteps     int
 }
 
 // Server is one running (or ready to run) Yarkar local server.
 type Server struct {
-	ln          net.Listener
-	port        int
-	token       string
-	version     string
-	staticFS    fs.FS
-	store       *session.Store
-	projectRoot string
-	heartbeat   time.Duration
-	sendTimeout time.Duration
-	hub         *eventHub
-	httpSrv     *http.Server
-	ctx         context.Context
-	cancel      context.CancelFunc
+	ln           net.Listener
+	port         int
+	token        string
+	version      string
+	staticFS     fs.FS
+	store        *session.Store
+	projectRoot  string
+	heartbeat    time.Duration
+	sendTimeout  time.Duration
+	hub          *eventHub
+	provider     provider.Provider
+	model        string
+	registry     *tools.Registry
+	systemPrompt string
+	maxSteps     int
+	runsMu       sync.Mutex
+	runs         map[string]*activeRun
+	runWG        sync.WaitGroup
+	approvalsMu  sync.Mutex
+	approvals    map[string]*pendingApproval
+	httpSrv      *http.Server
+	ctx          context.Context
+	cancel       context.CancelFunc
 }
 
 // New binds a loopback listener and prepares the server. It never listens on
@@ -117,24 +139,38 @@ func New(opts Options) (*Server, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	registry := opts.Registry
+	if registry == nil {
+		registry = tools.NewDefaultRegistry()
+	}
+	systemPrompt := opts.SystemPrompt
+	if systemPrompt == "" {
+		systemPrompt = prompt.System()
+	}
 	s := &Server{
-		ln:          ln,
-		port:        tcpAddr.Port,
-		token:       token,
-		version:     version,
-		staticFS:    staticFS,
-		store:       opts.Store,
-		projectRoot: projectRoot,
-		heartbeat:   heartbeat,
-		sendTimeout: sendTimeout,
-		hub:         newEventHub(sendTimeout),
-		ctx:         ctx,
-		cancel:      cancel,
+		ln:           ln,
+		port:         tcpAddr.Port,
+		token:        token,
+		version:      version,
+		staticFS:     staticFS,
+		store:        opts.Store,
+		projectRoot:  projectRoot,
+		heartbeat:    heartbeat,
+		sendTimeout:  sendTimeout,
+		hub:          newEventHub(sendTimeout),
+		provider:     opts.Provider,
+		model:        opts.Model,
+		registry:     registry,
+		systemPrompt: systemPrompt,
+		maxSteps:     opts.MaxSteps,
+		runs:         make(map[string]*activeRun),
+		approvals:    make(map[string]*pendingApproval),
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 	s.httpSrv = &http.Server{
 		Handler:           http.HandlerFunc(s.serveHTTP),
 		ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog:          nil,
 	}
 	return s, nil
 }
@@ -171,7 +207,21 @@ func (s *Server) Serve() error {
 // is done. It also cancels the server context so long-lived streams stop.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.cancel()
-	return s.httpSrv.Shutdown(ctx)
+	err := s.httpSrv.Shutdown(ctx)
+	// Wait for active runs to store their terminal events, bounded by ctx.
+	done := make(chan struct{})
+	go func() {
+		s.runWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		if err == nil {
+			err = ctx.Err()
+		}
+	}
+	return err
 }
 
 // Close stops the server immediately.
@@ -262,6 +312,27 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleEvents(w, r, id)
+	case len(segments) == 2 && segments[1] == "messages":
+		switch r.Method {
+		case http.MethodGet:
+			s.handleGetMessages(w, r, id)
+		case http.MethodPost:
+			s.handleStartRun(w, r, id)
+		default:
+			methodNotAllowed(w, "GET, POST")
+		}
+	case len(segments) == 2 && segments[1] == "cancel":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, http.MethodPost)
+			return
+		}
+		s.handleCancel(w, r, id)
+	case len(segments) == 3 && segments[1] == "approvals" && segments[2] != "":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, http.MethodPost)
+			return
+		}
+		s.handleApproval(w, r, id, segments[2])
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 	}
