@@ -488,14 +488,12 @@ Content-Type: application/json
 - The server may add new event types and fields within `/v1`. Ignore what you do
   not recognize.
 
-## 10. Open protocol questions
+## 10. Resolved protocol questions
 
-These match the architecture questions where relevant and will be fixed before
-M1 starts:
+These were decided in ADR 0001 before M1 started:
 
-1. Should `GET /v1/sessions/{id}/approvals` list pending approvals directly, or
-   is replaying the event stream enough? (Draft: replay is enough.)
-2. Should sessions support deletion in v1, or is that deferred? (Draft: defer to
-   after M2.)
-3. Is an ephemeral random port acceptable, or should v1 default to a fixed port?
-   (Draft: ephemeral port.)
+1. Pending approvals are found by replaying the event stream. v1 has no
+   separate pending-approvals list endpoint.
+2. Session deletion is deferred until after M2.
+3. The server uses an ephemeral port per run by default. The optional `port`
+   setting in config can fix the port when a user needs it.

@@ -211,9 +211,11 @@ Design rules:
   events use one format.
 - **Config**: TOML with a `schema_version` field. Precedence from lowest to
   highest: `~/.yarkar/config.toml`, then `<project>/.yarkar/config.toml`, then
-  environment variables. API keys may come from environment variables and are
-  never printed, logged, or returned by the protocol. `GET /v1/health` and any
-  error message never include secret values.
+  environment variables (`YARKAR_BASE_URL`, `YARKAR_API_KEY`, `YARKAR_MODEL`,
+  `YARKAR_LANG`, `YARKAR_PORT`). API keys come only from environment variables;
+  a config file that defines `api_key` is rejected. Keys are never printed,
+  logged, or returned by the protocol. `GET /v1/health` and any error message
+  never include secret values.
 - **Unknown config keys**: ignored with a warning when possible; an unsupported
   `schema_version` fails with a clear message.
 
@@ -234,15 +236,16 @@ Design rules:
   `<bdi>`. Code blocks, file paths, diffs, and commands use `dir="ltr"` with
   `unicode-bidi: isolate`. Markdown rendering streams without reflowing or
   flickering RTL text.
-- **Fonts**: a system font stack with a Persian-capable fallback. Embedding a
-  subsetted OFL Persian font (for example Vazirmatn woff2) is an option, but the
-  size impact must be reported and approved first (see open questions).
+- **Fonts**: a system font stack with a Persian-capable fallback. No font is
+  embedded in v1. A subsetted OFL Persian font (for example Vazirmatn woff2)
+  can be added later after its binary size impact is measured and approved
+  (see ADR 0001).
 
 ## 10. Server and client protocol
 
 The local server is built on `net/http` with Server-Sent Events for streaming.
-It listens on `127.0.0.1` only, on an ephemeral port unless configured
-otherwise. It generates a random per-run auth token, passes it to the browser
+It listens on `127.0.0.1` only, on an ephemeral port per run by default; the
+optional `port` setting in config fixes the port when a user needs it. It generates a random per-run auth token, passes it to the browser
 through the opened URL, sets an HttpOnly cookie, and validates `Host` and
 `Origin` on every request to block DNS rebinding and CSRF. The full contract is
 in [`docs/protocol.md`](protocol.md); it is written before implementation and
@@ -280,7 +283,7 @@ missed, the report says so and gives the cause and a proposed fix.
 
 Aim: fewer than 5 direct dependencies, each justified in writing.
 
-Proposed list:
+Approved list (see ADR 0001):
 
 | Dependency | Why | Why stdlib is not enough |
 |---|---|---|
@@ -321,22 +324,20 @@ This gives one proposed dependency, well under the limit of five.
   handled gracefully.
 - **Summary quality**: summarizing in Persian or English can lose detail. The
   last turns and tool state stay intact; summarization is tested in M5.
-- **Binary size**: embedding a Persian font is the biggest single size risk, so
-  the font decision is open.
-- **Config parser dependency**: one small dependency is proposed. If the human
-  prefers zero dependencies, a minimal TOML subset parser for the known keys is
-  the alternative, with its own risk of incompatible TOML edge cases.
+- **Binary size**: no font is embedded in v1, so size risk stays low. Adding a
+  Persian font later must be measured first.
+- **Config parser dependency**: one small dependency (`BurntSushi/toml`) is
+  approved in ADR 0001.
 
-## 16. Open questions for decision
+## 16. Decisions (resolved)
 
-1. **TOML dependency**: approve `github.com/BurntSushi/toml`, or prefer a small
-   hand-written parser to keep zero dependencies?
-2. **Persian font**: use the system font stack only (smallest binary), or embed
-   a subsetted Vazirmatn woff2 after measuring and reporting its size?
-3. **Server port**: random ephemeral port per run (recommended; the opened URL
-   carries it) or a fixed default port?
-4. **API key storage**: environment variables only, or also allow the key in
-   `config.toml` with a warning?
-5. **Provider API shape**: OpenAI-compatible Chat Completions for v1
-   (recommended; widest compatibility including Ollama and OpenRouter), with
-   Responses API support added later if needed?
+Step 0 questions were answered and recorded in
+[`docs/decisions/0001-step0-decisions.md`](decisions/0001-step0-decisions.md):
+
+1. **TOML dependency**: use `github.com/BurntSushi/toml`.
+2. **Persian font**: system font stack only in v1; no embedded font.
+3. **Server port**: ephemeral port per run by default; `port` in config can fix
+   it.
+4. **API key storage**: environment variables only; `api_key` in a config file
+   is rejected.
+5. **Provider API shape**: OpenAI-compatible Chat Completions for v1.
