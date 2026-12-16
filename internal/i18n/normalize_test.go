@@ -23,7 +23,7 @@ func TestNormalizeLetterFolding(t *testing.T) {
 }
 
 func TestNormalizePreservesZWNJ(t *testing.T) {
-	in := "می‌روم و کتاب‌ها را می‌خوانم"
+	in := "می\u200cروم و کتاب\u200cها را می\u200cخوانم"
 	got := Normalize(in)
 	if got != in {
 		t.Errorf("Normalize changed ZWNJ input: %q", got)
