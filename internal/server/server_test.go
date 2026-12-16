@@ -12,10 +12,31 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/khademdev/yarkar/internal/session"
 )
+
+func baseOptions(t *testing.T) Options {
+	t.Helper()
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	return Options{Store: store, ProjectRoot: t.TempDir()}
+}
 
 func startServer(t *testing.T, opts Options) *Server {
 	t.Helper()
+	if opts.Store == nil {
+		store, err := session.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewStore: %v", err)
+		}
+		opts.Store = store
+	}
+	if opts.ProjectRoot == "" {
+		opts.ProjectRoot = t.TempDir()
+	}
 	srv, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -86,13 +107,16 @@ func TestNewValidationAndDefaults(t *testing.T) {
 	if _, err := New(Options{Port: 70000}); err == nil {
 		t.Error("expected error for port > 65535")
 	}
+	if _, err := New(Options{}); err == nil {
+		t.Error("expected error when Store is nil")
+	}
 
-	srvA, err := New(Options{})
+	srvA, err := New(baseOptions(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	defer srvA.Close()
-	srvB, err := New(Options{})
+	srvB, err := New(baseOptions(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -541,7 +565,9 @@ func TestCustomStaticFS(t *testing.T) {
 
 func TestShutdownAndClose(t *testing.T) {
 	t.Run("shutdown", func(t *testing.T) {
-		srv, err := New(Options{Token: "tok"})
+		opts := baseOptions(t)
+		opts.Token = "tok"
+		srv, err := New(opts)
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -571,7 +597,9 @@ func TestShutdownAndClose(t *testing.T) {
 	})
 
 	t.Run("close", func(t *testing.T) {
-		srv, err := New(Options{Token: "tok"})
+		opts := baseOptions(t)
+		opts.Token = "tok"
+		srv, err := New(opts)
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -597,7 +625,9 @@ func TestShutdownAndClose(t *testing.T) {
 }
 
 func TestServerContextCanceledOnShutdown(t *testing.T) {
-	srv, err := New(Options{Token: "tok"})
+	opts := baseOptions(t)
+	opts.Token = "tok"
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -13,9 +13,12 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/khademdev/yarkar/internal/session"
 )
 
 // DefaultVersion is reported by GET /v1/health when Options.Version is empty.
@@ -30,22 +33,31 @@ var embeddedStatic embed.FS
 // Options configures a Server. Zero values are usable: an ephemeral loopback
 // port, a generated token, DefaultVersion, and the embedded placeholder assets.
 type Options struct {
-	Version  string
-	Token    string
-	Port     int
-	StaticFS fs.FS
+	Version     string
+	Token       string
+	Port        int
+	StaticFS    fs.FS
+	Store       *session.Store
+	ProjectRoot string
+	Heartbeat   time.Duration
+	SendTimeout time.Duration
 }
 
 // Server is one running (or ready to run) Yarkar local server.
 type Server struct {
-	ln       net.Listener
-	port     int
-	token    string
-	version  string
-	staticFS fs.FS
-	httpSrv  *http.Server
-	ctx      context.Context
-	cancel   context.CancelFunc
+	ln          net.Listener
+	port        int
+	token       string
+	version     string
+	staticFS    fs.FS
+	store       *session.Store
+	projectRoot string
+	heartbeat   time.Duration
+	sendTimeout time.Duration
+	hub         *eventHub
+	httpSrv     *http.Server
+	ctx         context.Context
+	cancel      context.CancelFunc
 }
 
 // New binds a loopback listener and prepares the server. It never listens on
@@ -53,6 +65,25 @@ type Server struct {
 func New(opts Options) (*Server, error) {
 	if opts.Port < 0 || opts.Port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", opts.Port)
+	}
+	if opts.Store == nil {
+		return nil, errors.New("session store is required")
+	}
+	projectRoot := opts.ProjectRoot
+	if strings.TrimSpace(projectRoot) == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("resolve project root: %w", err)
+		}
+		projectRoot = wd
+	}
+	heartbeat := opts.Heartbeat
+	if heartbeat <= 0 {
+		heartbeat = 15 * time.Second
+	}
+	sendTimeout := opts.SendTimeout
+	if sendTimeout <= 0 {
+		sendTimeout = 5 * time.Second
 	}
 	version := opts.Version
 	if version == "" {
@@ -87,13 +118,18 @@ func New(opts Options) (*Server, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		ln:       ln,
-		port:     tcpAddr.Port,
-		token:    token,
-		version:  version,
-		staticFS: staticFS,
-		ctx:      ctx,
-		cancel:   cancel,
+		ln:          ln,
+		port:        tcpAddr.Port,
+		token:       token,
+		version:     version,
+		staticFS:    staticFS,
+		store:       opts.Store,
+		projectRoot: projectRoot,
+		heartbeat:   heartbeat,
+		sendTimeout: sendTimeout,
+		hub:         newEventHub(sendTimeout),
+		ctx:         ctx,
+		cancel:      cancel,
 	}
 	s.httpSrv = &http.Server{
 		Handler:           http.HandlerFunc(s.serveHTTP),
@@ -188,8 +224,45 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveAPI dispatches authenticated /v1 endpoints. Session endpoints are added
-// by the following issues; unknown paths return 404.
+// serveAPI dispatches authenticated /v1 endpoints. Unknown paths return 404.
 func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+	path := strings.TrimPrefix(r.URL.Path, "/v1")
+	if path == "/sessions" {
+		switch r.Method {
+		case http.MethodGet:
+			s.handleListSessions(w, r)
+		case http.MethodPost:
+			s.handleCreateSession(w, r)
+		default:
+			methodNotAllowed(w, "GET, POST")
+		}
+		return
+	}
+	rest, ok := strings.CutPrefix(path, "/sessions/")
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+		return
+	}
+	segments := strings.Split(rest, "/")
+	id := segments[0]
+	if id == "" {
+		writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+		return
+	}
+	switch {
+	case len(segments) == 1:
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		s.handleGetSession(w, r, id)
+	case len(segments) == 2 && segments[1] == "events":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		s.handleEvents(w, r, id)
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+	}
 }
