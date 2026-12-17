@@ -4,11 +4,13 @@ Yarkar is an open-source, Persian-first AI coding agent written in Go.
 
 ## Status
 
-M1 (Core) is implemented: configuration, an OpenAI-compatible streaming
-provider, the agent loop, the `read_file`, `edit_file`, and `list_dir` tools
-with approval for writes, Persian input normalization, fa/en message catalogs,
-and the one-shot CLI (`yarkar "<instruction>"`). The local server, protocol
-endpoints, and the web UI arrive in M2 and M3. See
+M1 (Core) and M2 (Server + protocol) are implemented: configuration, an
+OpenAI-compatible streaming provider, the agent loop, the `read_file`,
+`edit_file`, and `list_dir` tools with approval for writes, Persian input
+normalization, fa/en message catalogs, the one-shot CLI
+(`yarkar "<instruction>"`), and the local HTTP/SSE server on `127.0.0.1` with
+a per-run token, sessions stored under `~/.yarkar/sessions`, runs, approvals,
+and cancel. The web UI arrives in M3. See
 [docs/architecture.md](docs/architecture.md) and
 [docs/protocol.md](docs/protocol.md).
 
@@ -34,6 +36,19 @@ For local servers, set `YARKAR_BASE_URL` to the server URL (for example
 `http://127.0.0.1:11434/v1` for Ollama) and `YARKAR_API_KEY` to any non-empty
 value. `yarkar "..."` asks `[y/N]` before any file is edited.
 
+Server mode:
+
+```sh
+./bin/yarkar            # start the server, print its token URL, open the browser
+./bin/yarkar --no-open  # start the server, print the token URL only
+./bin/yarkar --port 4312 --no-open
+```
+
+The server listens on `127.0.0.1` only, prints
+`http://127.0.0.1:<port>/?token=<token>`, and stops cleanly on Ctrl+C. Without
+`--port` it uses the config `port` (ephemeral by default). Sessions are stored
+in `~/.yarkar/sessions`.
+
 ### Configuration
 
 Optional TOML files, from lowest to highest precedence:
@@ -51,8 +66,8 @@ lang = "fa"   # fa or en
 API keys are read only from `YARKAR_API_KEY`; a config file that defines
 `api_key` is rejected.
 
-Flags: `--config <path>`, `--project <dir>`, `--lang fa|en`, `--version`,
-`-h`/`--help`.
+Flags: `--config <path>`, `--project <dir>`, `--lang fa|en`, `--no-open`,
+`--port <n>`, `--version`, `-h`/`--help`.
 
 ## Development
 
