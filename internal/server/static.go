@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// contentSecurityPolicy restricts the UI to same-origin assets. The embedded
+// HTML has no inline scripts, inline styles, or external requests.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 // staticTypes maps public static paths to content types. Only these exact
 // names are served; anything else is 404.
 var staticTypes = map[string]string{
@@ -43,6 +47,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 	w.WriteHeader(http.StatusOK)
 	// The client may disconnect during the write; the response is committed.
 	_, _ = w.Write(data)

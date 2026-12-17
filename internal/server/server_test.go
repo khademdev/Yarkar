@@ -314,8 +314,8 @@ func TestBrowserTokenFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("redirected status = %d, want 200", resp.StatusCode)
 	}
-	if !strings.Contains(string(body), "yarkar-placeholder") {
-		t.Errorf("redirected body is not the placeholder page: %q", body)
+	if !strings.Contains(string(body), `<html lang="fa" dir="rtl">`) {
+		t.Errorf("redirected body is not the embedded web UI: %q", body)
 	}
 
 	// Bad and empty tokens are rejected without a cookie.
@@ -454,36 +454,83 @@ func TestNoCORSHeadersOnPreflight(t *testing.T) {
 	}
 }
 
-func TestStaticPlaceholderAndRouting(t *testing.T) {
+func TestEmbeddedWebAssetsAndRouting(t *testing.T) {
 	srv := startServer(t, Options{Token: "tok"})
 	client := testClient(true)
 
-	// Placeholder page is served without auth.
+	cases := []struct {
+		path string
+		ct   string
+		want []string
+	}{
+		{"/", "text/html", []string{`lang="fa"`, `dir="rtl"`, `id="session-list"`, `id="new-session"`, `src="/app.js"`, `href="/style.css"`}},
+		{"/app.js", "text/javascript", []string{"/v1/sessions", "fetch(", "textContent", "session-list"}},
+		{"/style.css", "text/css", []string{"grid-template-columns", "--accent", "system-ui"}},
+		{"/favicon.ico", "image/x-icon", nil},
+	}
+	for _, tc := range cases {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL()+tc.path, nil)
+		resp, body := doRequest(t, client, req)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s status = %d, want 200", tc.path, resp.StatusCode)
+			continue
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, tc.ct) {
+			t.Errorf("%s Content-Type = %q, want prefix %q", tc.path, ct, tc.ct)
+		}
+		if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s Cache-Control = %q, want no-store", tc.path, cc)
+		}
+		if xcto := resp.Header.Get("X-Content-Type-Options"); xcto != "nosniff" {
+			t.Errorf("%s X-Content-Type-Options = %q", tc.path, xcto)
+		}
+		csp := resp.Header.Get("Content-Security-Policy")
+		if csp != contentSecurityPolicy {
+			t.Errorf("%s CSP = %q, want %q", tc.path, csp, contentSecurityPolicy)
+		}
+		for _, want := range []string{"default-src 'self'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s CSP missing %q", tc.path, want)
+			}
+		}
+		if strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
+			t.Errorf("%s CSP allows unsafe sources: %q", tc.path, csp)
+		}
+		if len(body) == 0 {
+			t.Errorf("%s body is empty", tc.path)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s body missing %q", tc.path, want)
+			}
+		}
+		if strings.Contains(string(body), "yarkar-placeholder") {
+			t.Errorf("%s still contains placeholder text", tc.path)
+		}
+	}
+
+	// The page and script use only same-origin assets: no external URLs, no
+	// inline script blocks or inline event handlers.
+	for _, path := range []string{"/", "/app.js", "/style.css"} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL()+path, nil)
+		_, body := doRequest(t, client, req)
+		text := string(body)
+		for _, banned := range []string{"http://", "https://", "unsafe-inline", "innerHTML", "onclick=", "onload="} {
+			if strings.Contains(text, banned) {
+				t.Errorf("%s contains %q", path, banned)
+			}
+		}
+	}
 	req, _ := http.NewRequest(http.MethodGet, srv.URL()+"/", nil)
-	resp, body := doRequest(t, client, req)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET / status = %d", resp.StatusCode)
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("Content-Type = %q", ct)
-	}
-	if !strings.Contains(string(body), "yarkar-placeholder") {
-		t.Errorf("body = %q", body)
-	}
-	// Missing default assets are 404 JSON.
-	req, _ = http.NewRequest(http.MethodGet, srv.URL()+"/app.js", nil)
-	resp, body = doRequest(t, client, req)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("GET /app.js status = %d, want 404", resp.StatusCode)
-	}
-	if code := parseErrorCode(t, body); code != "not_found" {
-		t.Errorf("code = %q", code)
+	_, body := doRequest(t, client, req)
+	if strings.Contains(string(body), "<script>") || strings.Contains(string(body), "<style>") {
+		t.Errorf("index.html contains inline script or style block")
 	}
 
 	// Wrong methods on known paths are 405.
 	for _, method := range []string{http.MethodPost, http.MethodDelete} {
-		req, _ = http.NewRequest(method, srv.URL()+"/", nil)
-		resp, body = doRequest(t, client, req)
+		req, _ := http.NewRequest(method, srv.URL()+"/", nil)
+		resp, body := doRequest(t, client, req)
 		if resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s / status = %d, want 405", method, resp.StatusCode)
 		}
@@ -502,7 +549,7 @@ func TestStaticPlaceholderAndRouting(t *testing.T) {
 
 	// Unknown non-API path is 404 JSON without auth.
 	req, _ = http.NewRequest(http.MethodGet, srv.URL()+"/nope", nil)
-	resp, body = doRequest(t, client, req)
+	resp, body := doRequest(t, client, req)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("GET /nope status = %d, want 404", resp.StatusCode)
 	}
@@ -559,6 +606,9 @@ func TestCustomStaticFS(t *testing.T) {
 		}
 		if tc.body != "" && !strings.Contains(string(body), tc.body) {
 			t.Errorf("%s body = %q", tc.path, body)
+		}
+		if csp := resp.Header.Get("Content-Security-Policy"); csp != contentSecurityPolicy {
+			t.Errorf("%s CSP = %q, want %q", tc.path, csp, contentSecurityPolicy)
 		}
 	}
 }

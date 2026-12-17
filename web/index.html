@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>یارکار</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" aria-label="فهرست گفتگوها">
+    <header class="sidebar-header">
+      <h1 class="brand">یارکار</h1>
+      <button id="new-session" class="button primary" type="button">گفتگوی جدید</button>
+    </header>
+    <nav id="session-list" class="session-list" aria-label="گفتگوها"></nav>
+    <p id="session-empty" class="muted sidebar-empty" hidden>هنوز گفتگویی نداری. «گفتگوی جدید» را بزن.</p>
+  </aside>
+  <main class="main">
+    <header class="main-header">
+      <h2 id="session-title" class="session-title">یک گفتگو انتخاب کن</h2>
+    </header>
+    <p id="error-banner" class="error-banner" role="alert" hidden></p>
+    <section id="chat" class="chat" aria-live="polite">
+      <p id="chat-empty" class="muted chat-empty">برای شروع «گفتگوی جدید» را بزن.</p>
+    </section>
+  </main>
+</div>
+</body>
+</html>
