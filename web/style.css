@@ -198,8 +198,18 @@ body {
 }
 
 .main-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   padding: 14px 20px;
   border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.usage-info {
+  font-size: 12px;
+  white-space: nowrap;
   flex: 0 0 auto;
 }
 
@@ -235,6 +245,268 @@ body {
 .chat-empty {
   margin: auto;
   text-align: center;
+}
+
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.msg {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  background: var(--bg);
+  min-width: 0;
+}
+
+.msg-user {
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.msg-assistant {
+  background: var(--panel);
+}
+
+.msg-tool {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.msg-role {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.msg-body {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.msg-body p {
+  margin: 0 0 0.6em;
+}
+
+.msg-body p:last-child {
+  margin-bottom: 0;
+}
+
+.md-heading {
+  margin: 0.6em 0 0.4em;
+  font-size: 1.05em;
+}
+
+.md-heading:first-child {
+  margin-top: 0;
+}
+
+.msg-body ul,
+.msg-body ol {
+  margin: 0.4em 0;
+  padding-inline-start: 1.4em;
+}
+
+.msg-body blockquote {
+  margin: 0.5em 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--border);
+  color: var(--muted);
+}
+
+.msg-body hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0.8em 0;
+}
+
+.msg-body a {
+  color: var(--accent);
+}
+
+.inline-code,
+.code-block pre,
+.tool-args,
+.tool-output {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+.inline-code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.code-block {
+  margin: 0.6em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.code-lang {
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  direction: ltr;
+  text-align: left;
+  font-family: var(--mono);
+}
+
+.code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+  white-space: pre;
+}
+
+.msg-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tool-call {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--panel);
+}
+
+.tool-call-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tool-call-name,
+.tool-result-name {
+  font-family: var(--mono);
+  direction: ltr;
+  unicode-bidi: isolate;
+  color: var(--text);
+}
+
+.tool-args {
+  margin: 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+  white-space: pre;
+  background: var(--bg);
+  border-radius: 6px;
+}
+
+.tool-result {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg);
+}
+
+.tool-result summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.tool-status {
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.tool-status-ok {
+  background: color-mix(in srgb, #2e8b57 22%, transparent);
+  color: var(--text);
+}
+
+.tool-status-error,
+.tool-status-denied {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.tool-output {
+  margin: 8px 0 0;
+  padding: 8px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--panel);
+  border-radius: 6px;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+  white-space: pre;
+}
+
+.run-status {
+  margin: 0;
+  padding: 8px 20px 0;
+  font-size: 13px;
+  flex: 0 0 auto;
+}
+
+.composer {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  flex: 0 0 auto;
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 9px 12px;
+  resize: vertical;
+  min-height: 44px;
+  max-height: 200px;
+}
+
+.composer-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.composer-input:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.composer .button {
+  flex: 0 0 auto;
+  padding: 9px 20px;
 }
 
 @media (max-width: 720px) {

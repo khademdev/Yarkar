@@ -463,8 +463,8 @@ func TestEmbeddedWebAssetsAndRouting(t *testing.T) {
 		ct   string
 		want []string
 	}{
-		{"/", "text/html", []string{`lang="fa"`, `dir="rtl"`, `id="session-list"`, `id="new-session"`, `src="/app.js"`, `href="/style.css"`}},
-		{"/app.js", "text/javascript", []string{"/v1/sessions", "fetch(", "textContent", "session-list"}},
+		{"/", "text/html", []string{`lang="fa"`, `dir="rtl"`, `id="session-list"`, `id="new-session"`, `id="message-input"`, `id="send-button"`, `id="messages"`, `id="run-status"`, `src="/app.js"`, `href="/style.css"`}},
+		{"/app.js", "text/javascript", []string{"/v1/sessions", "fetch(", "textContent", "session-list", "EventSource", "message.delta", "renderMarkdownInto", "createElement('bdi')", "bdi.dir"}},
 		{"/style.css", "text/css", []string{"grid-template-columns", "--accent", "system-ui"}},
 		{"/favicon.ico", "image/x-icon", nil},
 	}

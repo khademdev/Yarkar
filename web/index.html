@@ -22,11 +22,18 @@
   <main class="main">
     <header class="main-header">
       <h2 id="session-title" class="session-title">یک گفتگو انتخاب کن</h2>
+      <span id="usage-info" class="usage-info muted" hidden></span>
     </header>
     <p id="error-banner" class="error-banner" role="alert" hidden></p>
     <section id="chat" class="chat" aria-live="polite">
+      <div id="messages" class="messages"></div>
       <p id="chat-empty" class="muted chat-empty">برای شروع «گفتگوی جدید» را بزن.</p>
     </section>
+    <p id="run-status" class="run-status muted" hidden></p>
+    <div id="composer" class="composer" hidden>
+      <textarea id="message-input" class="composer-input" rows="2" placeholder="پیامت را بنویس… (Enter برای ارسال، Shift+Enter برای خط جدید)" aria-label="متن پیام" dir="auto"></textarea>
+      <button id="send-button" class="button primary" type="button">ارسال</button>
+    </div>
   </main>
 </div>
 </body>
