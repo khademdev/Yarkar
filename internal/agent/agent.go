@@ -65,8 +65,8 @@ type Callbacks struct {
 
 // Result is the outcome of one successful run.
 type Result struct {
-	// Messages is the full conversation produced by the run, starting with
-	// the user message and ending with the final assistant message.
+	// Messages is the full conversation: the supplied history (if any),
+	// followed by the user message and ending with the final assistant message.
 	Messages       []provider.Message
 	FinalText      string
 	FinishReason   string
@@ -86,6 +86,9 @@ type Agent struct {
 	// nil, those tools are denied.
 	Approve   Approver
 	Callbacks Callbacks
+	// History is optional prior conversation (oldest first) sent before the
+	// new user message. The agent does not mutate the slice.
+	History []provider.Message
 	// MaxSteps bounds provider calls per run. Zero means DefaultMaxSteps.
 	MaxSteps int
 }
@@ -107,7 +110,9 @@ func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
 	env := tools.ToolEnv{ProjectRoot: a.ProjectRoot}
 	schemas := toolSchemas(registry)
 
-	messages := []provider.Message{{Role: provider.RoleUser, Text: userText}}
+	messages := make([]provider.Message, 0, len(a.History)+1)
+	messages = append(messages, a.History...)
+	messages = append(messages, provider.Message{Role: provider.RoleUser, Text: userText})
 	var totalUsage provider.Usage
 	estimated := false
 
