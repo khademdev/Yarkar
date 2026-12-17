@@ -151,15 +151,22 @@ var (
 	windowsDriveRe = regexp.MustCompile(`(?i)^[a-z]:[\\/]`)
 )
 
+// NormalizeCommand trims a command, unifies line endings, and collapses runs
+// of whitespace to single spaces. It is used to match rules and to key
+// session-scoped grants.
+func NormalizeCommand(command string) string {
+	cmd := strings.TrimSpace(strings.ReplaceAll(command, "\r\n", "\n"))
+	return whitespaceRe.ReplaceAllString(cmd, " ")
+}
+
 // ClassifyCommand returns Dangerous with a reason when command matches a
 // dangerous command rule, redirects to a dangerous path, or mentions a
 // dangerous path token. It never executes anything.
 func (r *Rules) ClassifyCommand(command, projectRoot string) (Class, string) {
-	cmd := strings.TrimSpace(strings.ReplaceAll(command, "\r\n", "\n"))
-	if cmd == "" {
+	normalized := NormalizeCommand(command)
+	if normalized == "" {
 		return Safe, ""
 	}
-	normalized := whitespaceRe.ReplaceAllString(cmd, " ")
 	for _, rule := range r.commandRules {
 		if rule.re.MatchString(normalized) {
 			return Dangerous, rule.reason

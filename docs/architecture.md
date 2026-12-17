@@ -226,7 +226,9 @@ Design rules:
 - **Config**: TOML with a `schema_version` field. Precedence from lowest to
   highest: `~/.yarkar/config.toml`, then `<project>/.yarkar/config.toml`, then
   environment variables (`YARKAR_BASE_URL`, `YARKAR_API_KEY`, `YARKAR_MODEL`,
-  `YARKAR_LANG`, `YARKAR_PORT`). API keys come only from environment variables;
+  `YARKAR_LANG`, `YARKAR_PORT`). The optional `command_timeout_seconds` field
+  (1-600, default 60) bounds one `run_command` call; a per-call
+  `timeout_seconds` can shorten it but not exceed it. API keys come only from environment variables;
   a config file that defines `api_key` is rejected. Keys are never printed,
   logged, or returned by the protocol. `GET /v1/health` and any error message
   never include secret values.

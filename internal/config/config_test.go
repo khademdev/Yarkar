@@ -235,6 +235,50 @@ func TestConfigPathReplacesDefaultFiles(t *testing.T) {
 	}
 }
 
+func TestCommandTimeoutConfig(t *testing.T) {
+	// Default when unset.
+	cfg, err := Load(LoadOptions{HomeDir: t.TempDir(), ProjectDir: t.TempDir(), Env: []string{EnvModel + "=m"}})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CommandTimeoutSeconds != 60 {
+		t.Errorf("default = %d, want 60", cfg.CommandTimeoutSeconds)
+	}
+	if DefaultCommandTimeoutSeconds != 60 {
+		t.Errorf("DefaultCommandTimeoutSeconds = %d, want 60", DefaultCommandTimeoutSeconds)
+	}
+
+	// File value loads.
+	home := writeConfig(t, t.TempDir(), "schema_version = 1\nmodel = \"m\"\ncommand_timeout_seconds = 120\n")
+	cfg, err = Load(LoadOptions{HomeDir: home, ProjectDir: t.TempDir(), Env: []string{}})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CommandTimeoutSeconds != 120 {
+		t.Errorf("value = %d, want 120", cfg.CommandTimeoutSeconds)
+	}
+
+	// Out-of-range values in the file fail.
+	for _, v := range []int{0, -5, 601} {
+		home := writeConfig(t, t.TempDir(), fmt.Sprintf("schema_version = 1\nmodel = \"m\"\ncommand_timeout_seconds = %d\n", v))
+		if _, err := Load(LoadOptions{HomeDir: home, ProjectDir: t.TempDir(), Env: []string{}}); err == nil {
+			t.Errorf("command_timeout_seconds = %d was accepted", v)
+		}
+	}
+
+	// Direct Config validation fills the default and rejects out-of-range.
+	c := Config{SchemaVersion: SchemaVersion, BaseURL: DefaultBaseURL, Model: "m", Lang: "fa"}
+	if err := c.Validate(); err != nil || c.CommandTimeoutSeconds != DefaultCommandTimeoutSeconds {
+		t.Errorf("Validate = %v, timeout = %d", err, c.CommandTimeoutSeconds)
+	}
+	for _, v := range []int{-1, 601} {
+		c := Config{SchemaVersion: SchemaVersion, BaseURL: DefaultBaseURL, Model: "m", Lang: "fa", CommandTimeoutSeconds: v}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "command_timeout_seconds") {
+			t.Errorf("Validate(%d) = %v, want command_timeout_seconds error", v, err)
+		}
+	}
+}
+
 func TestStringRedactsAPIKey(t *testing.T) {
 	cfg := Config{SchemaVersion: 1, BaseURL: DefaultBaseURL, Model: "m", Lang: "fa", APIKey: "sk-top-secret"}
 	for _, out := range []string{cfg.String(), cfg.GoString(), fmt.Sprintf("%v", cfg), fmt.Sprintf("%#v", cfg)} {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // PermissionClass tells the agent loop what approval a tool needs.
@@ -36,10 +37,13 @@ type Result struct {
 	Truncated bool
 }
 
-// ToolEnv gives a tool access to the project root. Tools never see server,
-// UI, or provider state.
+// ToolEnv gives a tool access to the project root and configured limits.
+// Tools never see server, UI, or provider state.
 type ToolEnv struct {
 	ProjectRoot string
+	// CommandTimeout is the maximum run time of one run_command call. Zero
+	// means the default of 60 seconds.
+	CommandTimeout time.Duration
 }
 
 // Tool is one callable tool. Adding a tool must not require changes to the
@@ -94,7 +98,7 @@ func NewRegistry(ts ...Tool) *Registry {
 
 // NewDefaultRegistry returns the built-in tool set.
 func NewDefaultRegistry() *Registry {
-	return NewRegistry(NewReadFile(), NewEditFile(), NewWriteFile(), NewListDir())
+	return NewRegistry(NewReadFile(), NewEditFile(), NewWriteFile(), NewListDir(), NewRunCommand())
 }
 
 // Register adds or replaces a tool by name.

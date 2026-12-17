@@ -124,13 +124,14 @@ func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string, his
 	}
 
 	a := &agent.Agent{
-		Provider:     s.provider,
-		Model:        s.model,
-		Registry:     s.registry,
-		ProjectRoot:  s.projectRoot,
-		SystemPrompt: s.systemPrompt,
-		History:      history,
-		MaxSteps:     s.maxSteps,
+		Provider:       s.provider,
+		Model:          s.model,
+		Registry:       s.registry,
+		ProjectRoot:    s.projectRoot,
+		SystemPrompt:   s.systemPrompt,
+		History:        history,
+		MaxSteps:       s.maxSteps,
+		CommandTimeout: s.commandTimeout,
 		Approve: func(ctx context.Context, req agent.ApprovalRequest) (bool, error) {
 			return s.requestApproval(run, ctx, req)
 		},

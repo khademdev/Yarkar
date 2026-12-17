@@ -198,12 +198,13 @@ func runWithOpener(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 
 	a := &agent.Agent{
-		Provider:     prov,
-		Model:        cfg.Model,
-		Registry:     tools.NewDefaultRegistry(),
-		ProjectRoot:  projectRoot,
-		SystemPrompt: prompt.System(),
-		Approve:      approve,
+		Provider:       prov,
+		Model:          cfg.Model,
+		Registry:       tools.NewDefaultRegistry(),
+		ProjectRoot:    projectRoot,
+		SystemPrompt:   prompt.System(),
+		Approve:        approve,
+		CommandTimeout: time.Duration(cfg.CommandTimeoutSeconds) * time.Second,
 		Callbacks: agent.Callbacks{
 			OnTextDelta: func(delta string) {
 				fmt.Fprint(stdout, delta)
@@ -296,12 +297,13 @@ func runServer(ctx context.Context, sc serverConfig) int {
 		return 1
 	}
 	srv, err := server.New(server.Options{
-		Version:     version,
-		Port:        sc.port,
-		Store:       store,
-		ProjectRoot: sc.projectRoot,
-		Provider:    prov,
-		Model:       sc.cfg.Model,
+		Version:        version,
+		Port:           sc.port,
+		Store:          store,
+		ProjectRoot:    sc.projectRoot,
+		Provider:       prov,
+		Model:          sc.cfg.Model,
+		CommandTimeout: time.Duration(sc.cfg.CommandTimeoutSeconds) * time.Second,
 	})
 	if err != nil {
 		fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))

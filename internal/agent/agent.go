@@ -12,6 +12,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/khademdev/yarkar/internal/provider"
@@ -98,6 +99,9 @@ type Agent struct {
 	History []provider.Message
 	// MaxSteps bounds provider calls per run. Zero means DefaultMaxSteps.
 	MaxSteps int
+	// CommandTimeout bounds one run_command call. Zero means the tool
+	// default of 60 seconds.
+	CommandTimeout time.Duration
 }
 
 // Run executes the loop for one user message. It returns ctx.Err() when the
@@ -114,7 +118,7 @@ func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
 	if maxSteps <= 0 {
 		maxSteps = DefaultMaxSteps
 	}
-	env := tools.ToolEnv{ProjectRoot: a.ProjectRoot}
+	env := tools.ToolEnv{ProjectRoot: a.ProjectRoot, CommandTimeout: a.CommandTimeout}
 	schemas := toolSchemas(registry)
 
 	messages := make([]provider.Message, 0, len(a.History)+1)
@@ -466,6 +470,15 @@ func compactArgs(args json.RawMessage) string {
 
 // approvalSummary builds a short human-readable line for the approval prompt.
 func approvalSummary(toolName string, args json.RawMessage) string {
+	if toolName == "run_command" {
+		var v struct {
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal(args, &v); err != nil || strings.TrimSpace(v.Command) == "" {
+			return toolName
+		}
+		return "Run " + strings.TrimSpace(v.Command)
+	}
 	path := pathPreview(args)
 	if path == "" {
 		return toolName
