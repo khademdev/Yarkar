@@ -447,3 +447,129 @@ func TestConcurrentAppends(t *testing.T) {
 		seen[ev.Seq] = true
 	}
 }
+
+func TestDeriveTitle(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"trim and collapse spaces", "  سلام   دنیا  ", "سلام دنیا"},
+		{"newlines and tabs", "خط اول\nخط دوم\tبا تب", "خط اول خط دوم با تب"},
+		{"windows newlines", "خط اول\r\nخط دوم", "خط اول خط دوم"},
+		{"empty", "", DefaultTitle},
+		{"only whitespace", " \n\t \r\n", DefaultTitle},
+		{"preserves zwnj", "برنامه\u200cنویسی", "برنامه\u200cنویسی"},
+		{"long input capped", strings.Repeat("ب", maxTitleRunes+25), strings.Repeat("ب", maxTitleRunes)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DeriveTitle(tc.text)
+			if got != tc.want {
+				t.Errorf("DeriveTitle(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+			if len([]rune(got)) > maxTitleRunes {
+				t.Errorf("DeriveTitle(%q) has %d runes, want <= %d", tc.text, len([]rune(got)), maxTitleRunes)
+			}
+		})
+	}
+}
+
+func TestTitleFromFirstUserMessageOnReplay(t *testing.T) {
+	store, dir := newTestStore(t)
+	sess, err := store.Create(t.TempDir(), "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := store.AppendEvent(sess.ID, "user.message", json.RawMessage(`{"message_id":"msg_1","text":"  سلام\n  دنیا  "}`)); err != nil {
+		t.Fatalf("append first message: %v", err)
+	}
+	got, err := store.Get(sess.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Title != "سلام دنیا" {
+		t.Errorf("Title = %q, want %q", got.Title, "سلام دنیا")
+	}
+	if !got.UpdatedAt.After(got.CreatedAt) {
+		t.Errorf("UpdatedAt = %v, want after CreatedAt %v", got.UpdatedAt, got.CreatedAt)
+	}
+	// No synthetic event is added: the event stream still starts at seq 1.
+	events, err := store.Events(sess.ID, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 1 || events[0].Seq != 1 || events[0].Type != "user.message" {
+		t.Errorf("events = %+v, want only user.message at seq 1", events)
+	}
+	list, err := store.List()
+	if err != nil || len(list) != 1 || list[0].Title != "سلام دنیا" {
+		t.Errorf("List = %+v, err = %v; want title %q", list, err, "سلام دنیا")
+	}
+
+	// The title survives reopening the store and does not change on later messages.
+	if _, err := store.AppendEvent(sess.ID, "user.message", json.RawMessage(`{"message_id":"msg_2","text":"پیام دوم"}`)); err != nil {
+		t.Fatalf("append second message: %v", err)
+	}
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore reopen: %v", err)
+	}
+	got, err = reopened.Get(sess.ID)
+	if err != nil {
+		t.Fatalf("Get after reopen: %v", err)
+	}
+	if got.Title != "سلام دنیا" {
+		t.Errorf("Title after reopen and second message = %q, want %q", got.Title, "سلام دنیا")
+	}
+}
+
+func TestTitleFirstMessageOnlyEvenIfEmpty(t *testing.T) {
+	store, _ := newTestStore(t)
+	sess, err := store.Create(t.TempDir(), "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := store.AppendEvent(sess.ID, "user.message", json.RawMessage(`{"message_id":"msg_1","text":"   "}`)); err != nil {
+		t.Fatalf("append first message: %v", err)
+	}
+	if _, err := store.AppendEvent(sess.ID, "user.message", json.RawMessage(`{"message_id":"msg_2","text":"پیام دوم"}`)); err != nil {
+		t.Fatalf("append second message: %v", err)
+	}
+	got, err := store.Get(sess.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Title != DefaultTitle {
+		t.Errorf("Title = %q, want %q (only the first user message counts)", got.Title, DefaultTitle)
+	}
+}
+
+func TestExplicitTitleIgnoredDerivation(t *testing.T) {
+	store, dir := newTestStore(t)
+	sess, err := store.Create(t.TempDir(), "Fix login")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := store.AppendEvent(sess.ID, "user.message", json.RawMessage(`{"message_id":"msg_1","text":"سلام"}`)); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	got, err := store.Get(sess.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Title != "Fix login" {
+		t.Errorf("Title = %q, want explicit title unchanged", got.Title)
+	}
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore reopen: %v", err)
+	}
+	got, err = reopened.Get(sess.ID)
+	if err != nil {
+		t.Fatalf("Get after reopen: %v", err)
+	}
+	if got.Title != "Fix login" {
+		t.Errorf("Title after reopen = %q, want explicit title unchanged", got.Title)
+	}
+}
