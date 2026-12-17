@@ -6,7 +6,6 @@ package server
 import (
 	"context"
 	"crypto/rand"
-	"embed"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"github.com/khademdev/yarkar/internal/provider"
 	"github.com/khademdev/yarkar/internal/session"
 	"github.com/khademdev/yarkar/internal/tools"
+	"github.com/khademdev/yarkar/web"
 )
 
 // DefaultVersion is reported by GET /v1/health when Options.Version is empty.
@@ -31,11 +31,8 @@ const DefaultVersion = "0.1.0"
 // authCookieName is the HttpOnly cookie set by the browser token flow.
 const authCookieName = "yarkar_auth"
 
-//go:embed static
-var embeddedStatic embed.FS
-
 // Options configures a Server. Zero values are usable: an ephemeral loopback
-// port, a generated token, DefaultVersion, and the embedded placeholder assets.
+// port, a generated token, DefaultVersion, and the embedded web UI assets.
 type Options struct {
 	Version     string
 	Token       string
@@ -121,11 +118,7 @@ func New(opts Options) (*Server, error) {
 	}
 	staticFS := opts.StaticFS
 	if staticFS == nil {
-		sub, err := fs.Sub(embeddedStatic, "static")
-		if err != nil {
-			return nil, fmt.Errorf("load embedded static assets: %w", err)
-		}
-		staticFS = sub
+		staticFS = web.FS
 	}
 
 	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", opts.Port))

@@ -45,7 +45,7 @@ func (s *Server) authenticated(r *http.Request) bool {
 	return tokenEqual(cookie.Value, s.token)
 }
 
-// handleRoot serves the placeholder page or completes the browser token flow
+// handleRoot serves the web UI or completes the browser token flow
 // (GET /?token=<token> sets the cookie and redirects to /).
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
