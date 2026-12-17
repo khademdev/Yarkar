@@ -18,6 +18,11 @@
     lastSeq: 0,
     activeRunId: null,
     endedRuns: Object.create(null),
+    runOutcomes: Object.create(null),
+    attentionRuns: Object.create(null),
+    approvals: Object.create(null),
+    cancelling: false,
+    reconnectNotice: false,
     sending: false,
     stickToBottom: true,
     usage: null,
@@ -33,6 +38,10 @@
     not_found: 'گفتگوی انتخاب‌شده پیدا نشد.',
     session_busy: 'یک اجرا در این گفتگو در حال انجام است.',
     bad_request: 'درخواست نامعتبر بود.',
+    approval_not_found: 'این درخواست تأیید پیدا نشد یا قبلاً پاسخ داده شده است.',
+    approval_expired: 'این درخواست تأیید دیگر معتبر نیست.',
+    session_scope_forbidden: 'اجازهٔ گفتگو برای این ابزار مجاز نیست و باید یک‌بار اجازه داد.',
+    reconnecting: 'ارتباط با سرور قطع شد. تلاش برای اتصال دوباره…',
     internal_error: 'خطای داخلی سرور رخ داد.'
   };
 
@@ -52,6 +61,8 @@
     'message.completed',
     'tool.call',
     'tool.result',
+    'approval.requested',
+    'approval.resolved',
     'usage',
     'run.completed',
     'run.failed',
@@ -70,6 +81,7 @@
   }
 
   function showError(message) {
+    state.reconnectNotice = false;
     els.error.textContent = message || '';
     els.error.hidden = !message;
   }
@@ -198,7 +210,7 @@
       return;
     }
     els.chatEmpty.textContent = 'این گفتگو هنوز پیامی ندارد.';
-    els.chatEmpty.hidden = state.messages.length !== 0;
+    els.chatEmpty.hidden = els.messages.childElementCount !== 0;
   }
 
   function updateComposerState() {
@@ -208,9 +220,15 @@
     var disabled = !hasSession || busy;
     els.input.disabled = disabled;
     els.sendButton.disabled = disabled;
+    els.cancelButton.disabled = !hasSession || !state.activeRunId || state.cancelling;
+    els.cancelButton.textContent = state.cancelling ? 'در حال لغو…' : 'لغو اجرا';
     els.runStatus.hidden = !(hasSession && busy);
     if (hasSession && busy) {
-      els.runStatus.textContent = state.sending && !state.activeRunId ? 'در حال ارسال…' : 'یارکار در حال پاسخ است…';
+      if (state.cancelling) {
+        els.runStatus.textContent = 'در حال لغو اجرا…';
+      } else {
+        els.runStatus.textContent = state.sending && !state.activeRunId ? 'در حال ارسال…' : 'یارکار در حال پاسخ است…';
+      }
     }
   }
 
@@ -406,6 +424,32 @@
       /^\s*[-*+]\s+/.test(line) ||
       /^\s*\d+[.)]\s+/.test(line) ||
       /^\s*>\s?/.test(line);
+  }
+
+  /* ---------- Diff rendering (safe text only) ---------- */
+
+  function diffLineClass(line) {
+    if (line.indexOf('+++') === 0 || line.indexOf('---') === 0) {
+      return 'diff-line diff-meta';
+    }
+    if (line.indexOf('@@') === 0) {
+      return 'diff-line diff-hunk';
+    }
+    if (line.charAt(0) === '+') {
+      return 'diff-line diff-add';
+    }
+    if (line.charAt(0) === '-') {
+      return 'diff-line diff-del';
+    }
+    return 'diff-line diff-ctx';
+  }
+
+  function renderDiffInto(text, preEl) {
+    preEl.textContent = '';
+    var lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+    lines.forEach(function (line) {
+      preEl.appendChild(el('span', diffLineClass(line), line));
+    });
   }
 
   function renderMarkdownInto(text, container) {
@@ -695,6 +739,15 @@
     msg.statusEl.textContent = toolStatusText(r.status);
     msg.statusEl.className = 'tool-status ' + toolStatusClass(r.status);
     msg.outputEl.textContent = r.output || '';
+    if (msg.diffEl) {
+      if (r.diff) {
+        msg.diffEl.hidden = false;
+        renderDiffInto(r.diff, msg.diffEl);
+      } else {
+        msg.diffEl.hidden = true;
+        msg.diffEl.textContent = '';
+      }
+    }
   }
 
   function buildToolMessage(msg) {
@@ -711,11 +764,17 @@
     var pre = el('pre', 'tool-output');
     pre.dir = 'ltr';
     details.appendChild(pre);
+    var diffPre = document.createElement('pre');
+    diffPre.className = 'tool-diff';
+    diffPre.dir = 'ltr';
+    diffPre.hidden = true;
+    details.appendChild(diffPre);
     article.appendChild(details);
     msg.element = article;
     msg.nameEl = name;
     msg.statusEl = status;
     msg.outputEl = pre;
+    msg.diffEl = diffPre;
     updateToolResultElement(msg);
     appendMessage(msg);
   }
@@ -727,7 +786,8 @@
       name: data.name || '',
       status: data.status === 'ok' || data.status === 'denied' ? data.status : 'error',
       output: typeof data.output === 'string' ? data.output : '',
-      truncated: !!data.truncated
+      truncated: !!data.truncated,
+      diff: typeof data.diff === 'string' ? data.diff : ''
     };
     var existing = state.msgByID[id];
     if (existing && existing.toolResult) {
@@ -774,6 +834,197 @@
     updateAssistantBody(msg);
   }
 
+  function appendRunNote(text) {
+    var note = el('div', 'run-note muted', text);
+    els.messages.appendChild(note);
+    updateChatEmpty();
+    maybeScroll(false);
+  }
+
+  /* ---------- Approval cards ---------- */
+
+  var PERMISSION_TEXT = {
+    write: 'نوشتن فایل',
+    execute: 'اجرای دستور',
+    dangerous: 'عملیات خطرناک'
+  };
+
+  function permissionText(permission) {
+    return PERMISSION_TEXT[permission] || permission || 'نیاز به تأیید';
+  }
+
+  function permissionClass(permission) {
+    if (permission === 'execute' || permission === 'dangerous') {
+      return 'perm-' + permission;
+    }
+    return 'perm-write';
+  }
+
+  function approvalScopeText(scope) {
+    return scope === 'session' ? 'برای این گفتگو' : 'یک‌بار';
+  }
+
+  function updateApprovalElement(msg) {
+    var a = msg.approval;
+    if (!msg.element || !a) {
+      return;
+    }
+    var pending = a.status === 'pending';
+    msg.element.classList.toggle('approval-pending', pending);
+    msg.element.classList.toggle('approval-resolved', a.status === 'resolved');
+    msg.element.classList.toggle('approval-expired', a.status === 'expired');
+    msg.actionsEl.hidden = !pending;
+    msg.allowBtn.disabled = !pending || !!a.submitting;
+    msg.denyBtn.disabled = !pending || !!a.submitting;
+    var text = '';
+    if (a.status === 'resolved') {
+      if (a.decision === 'allow') {
+        text = 'اجازه داده شد (' + approvalScopeText(a.scope) + ').';
+      } else if (a.by === 'system') {
+        text = 'به‌طور خودکار رد شد (اجرا لغو شد).';
+      } else {
+        text = 'رد شد.';
+      }
+    } else if (a.status === 'expired') {
+      text = a.errorText || 'این درخواست تأیید دیگر معتبر نیست.';
+    } else if (a.submitting) {
+      text = 'در حال ثبت پاسخ…';
+    }
+    msg.resultEl.textContent = text;
+    msg.resultEl.hidden = !text;
+  }
+
+  function buildApprovalMessage(approval) {
+    var msg = {
+      id: 'approval:' + approval.approval_id,
+      role: 'approval',
+      approval: approval,
+      element: null
+    };
+    var article = el('article', 'msg msg-approval');
+    var head = el('div', 'approval-head');
+    head.appendChild(el('span', 'approval-title', 'درخواست تأیید'));
+    var tool = el('code', 'approval-tool', approval.tool || '');
+    tool.dir = 'ltr';
+    head.appendChild(tool);
+    head.appendChild(el('span', 'approval-permission ' + permissionClass(approval.permission_class), permissionText(approval.permission_class)));
+    article.appendChild(head);
+
+    if (approval.summary) {
+      var summary = el('p', 'approval-summary', approval.summary);
+      summary.dir = 'auto';
+      article.appendChild(summary);
+    }
+
+    var preview = approval.preview || {};
+    if (typeof preview.text === 'string' && preview.text !== '') {
+      var previewEl = el('div', 'approval-preview');
+      if (preview.kind === 'diff') {
+        previewEl.appendChild(el('div', 'approval-preview-label', 'تغییرات پیشنهادی'));
+        var diffPre = document.createElement('pre');
+        diffPre.className = 'tool-diff';
+        diffPre.dir = 'ltr';
+        renderDiffInto(preview.text, diffPre);
+        previewEl.appendChild(diffPre);
+      } else if (preview.kind === 'command') {
+        previewEl.appendChild(el('div', 'approval-preview-label', 'دستور برای اجرا'));
+        var cmd = el('pre', 'approval-code', preview.text);
+        cmd.dir = 'ltr';
+        previewEl.appendChild(cmd);
+      } else {
+        previewEl.appendChild(el('div', 'approval-preview-label', preview.kind === 'path' ? 'مسیر' : 'پیش‌نمایش'));
+        var path = el('pre', 'approval-code', preview.text);
+        path.dir = 'ltr';
+        previewEl.appendChild(path);
+      }
+      article.appendChild(previewEl);
+    }
+
+    var actions = el('div', 'approval-actions');
+    var allowBtn = el('button', 'button primary', 'اجازه (یک‌بار)');
+    allowBtn.type = 'button';
+    var denyBtn = el('button', 'button danger', 'رد کردن');
+    denyBtn.type = 'button';
+    allowBtn.addEventListener('click', function () {
+      answerApproval(msg, 'allow', 'once');
+    });
+    denyBtn.addEventListener('click', function () {
+      answerApproval(msg, 'deny', 'once');
+    });
+    actions.appendChild(allowBtn);
+    actions.appendChild(denyBtn);
+    article.appendChild(actions);
+
+    var result = el('div', 'approval-result muted');
+    result.hidden = true;
+    article.appendChild(result);
+
+    msg.element = article;
+    msg.actionsEl = actions;
+    msg.allowBtn = allowBtn;
+    msg.denyBtn = denyBtn;
+    msg.resultEl = result;
+    updateApprovalElement(msg);
+    appendMessage(msg);
+    maybeScroll(false);
+  }
+
+  async function answerApproval(msg, decision, scope) {
+    var a = msg.approval;
+    if (!a || a.status !== 'pending' || a.submitting) {
+      return;
+    }
+    var sessionID = state.currentId;
+    if (!sessionID || !sessionById(sessionID)) {
+      return;
+    }
+    a.submitting = true;
+    updateApprovalElement(msg);
+    try {
+      var resp = await api('/v1/sessions/' + encodeURIComponent(sessionID) + '/approvals/' + encodeURIComponent(a.approval_id), {
+        method: 'POST',
+        body: { decision: decision, scope: scope }
+      });
+      a.submitting = false;
+      if (a.status === 'pending') {
+        a.status = 'resolved';
+        a.decision = resp && resp.decision ? resp.decision : decision;
+        a.scope = resp && resp.scope ? resp.scope : scope;
+        a.by = 'user';
+      }
+      showError('');
+      updateApprovalElement(msg);
+    } catch (err) {
+      a.submitting = false;
+      if (err && (err.code === 'approval_not_found' || err.code === 'approval_expired')) {
+        a.status = 'expired';
+        a.errorText = localizedError(err);
+      }
+      showError(localizedError(err));
+      updateApprovalElement(msg);
+    }
+  }
+
+  async function cancelRun() {
+    if (!state.activeRunId || state.cancelling) {
+      return;
+    }
+    var sessionID = state.currentId;
+    if (!sessionID) {
+      return;
+    }
+    state.cancelling = true;
+    updateComposerState();
+    try {
+      await api('/v1/sessions/' + encodeURIComponent(sessionID) + '/cancel', { method: 'POST', body: {} });
+      // The stream emits run.cancelled once in-flight work stops.
+    } catch (err) {
+      state.cancelling = false;
+      updateComposerState();
+      showError(localizedError(err));
+    }
+  }
+
   function markSessionActive(runId) {
     var sess = sessionById(state.currentId);
     if (sess) {
@@ -807,6 +1058,10 @@
       if (state.stream !== es) {
         return;
       }
+      if (state.reconnectNotice) {
+        state.reconnectNotice = false;
+        showError('');
+      }
       if (state.streamFirstOpen) {
         state.streamFirstOpen = false;
         // The replay stream from seq 1 is authoritative; drop the REST
@@ -821,6 +1076,9 @@
       }
       if (es.readyState === 2) {
         showError(ERROR_TEXT.network);
+      } else {
+        showError(ERROR_TEXT.reconnecting);
+        state.reconnectNotice = true;
       }
     };
 
@@ -869,6 +1127,10 @@
           if (typeof data.assistant_message_id === 'string' && data.assistant_message_id) {
             state.firstAssistantByRun[data.run_id] = data.assistant_message_id;
           }
+          if (state.sending) {
+            state.attentionRuns[data.run_id] = true;
+          }
+          state.cancelling = false;
           state.activeRunId = data.run_id;
           markSessionActive(data.run_id);
           updateComposerState();
@@ -924,6 +1186,64 @@
         upsertToolResult(data);
         break;
 
+      case 'approval.requested':
+        if (typeof data.approval_id === 'string' && data.approval_id) {
+          var existing = state.msgByID['approval:' + data.approval_id];
+          if (existing && existing.approval) {
+            existing.approval.tool = data.tool || '';
+            existing.approval.permission_class = data.permission_class || '';
+            existing.approval.summary = data.summary || '';
+            existing.approval.preview = data.preview || {};
+            updateApprovalElement(existing);
+          } else {
+            var approval = {
+              approval_id: data.approval_id,
+              call_id: data.call_id || '',
+              run_id: data.run_id || '',
+              tool: data.tool || '',
+              permission_class: data.permission_class || '',
+              summary: data.summary || '',
+              preview: data.preview && typeof data.preview === 'object' ? data.preview : {},
+              status: 'pending',
+              submitting: false
+            };
+            state.approvals[data.approval_id] = approval;
+            buildApprovalMessage(approval);
+          }
+        }
+        break;
+
+      case 'approval.resolved':
+        if (typeof data.approval_id === 'string' && data.approval_id) {
+          var resolvedMsg = state.msgByID['approval:' + data.approval_id];
+          if (!resolvedMsg) {
+            var resolvedApproval = {
+              approval_id: data.approval_id,
+              run_id: data.run_id || '',
+              tool: '',
+              permission_class: '',
+              summary: '',
+              preview: {},
+              status: 'resolved',
+              submitting: false
+            };
+            state.approvals[data.approval_id] = resolvedApproval;
+            buildApprovalMessage(resolvedApproval);
+            resolvedMsg = state.msgByID['approval:' + data.approval_id];
+          }
+          if (resolvedMsg && resolvedMsg.approval) {
+            var ra = resolvedMsg.approval;
+            ra.status = 'resolved';
+            ra.decision = data.decision === 'allow' ? 'allow' : 'deny';
+            ra.scope = data.scope === 'session' ? 'session' : 'once';
+            ra.by = data.by === 'system' ? 'system' : 'user';
+            ra.submitting = false;
+            updateApprovalElement(resolvedMsg);
+            maybeScroll(false);
+          }
+        }
+        break;
+
       case 'usage':
         state.usage = data;
         updateUsageInfo();
@@ -950,20 +1270,31 @@
   function endRun(runId, outcome) {
     if (runId) {
       state.endedRuns[runId] = true;
+      state.runOutcomes[runId] = outcome || {};
     }
-    if (!runId || !state.activeRunId || state.activeRunId === runId) {
-      state.activeRunId = null;
+    var ownsActive = !state.activeRunId || state.activeRunId === runId;
+    if (!ownsActive) {
+      return;
     }
+    var wasActive = !!state.activeRunId && state.activeRunId === runId;
+    var showCancelNote = outcome && outcome.cancelled && (wasActive || !!state.cancelling);
+    state.activeRunId = null;
+    state.cancelling = false;
     var sess = sessionById(state.currentId);
     if (sess && (!runId || sess.active_run_id === runId || !sess.active_run_id)) {
       sess.active_run_id = null;
     }
-    if (outcome && outcome.error) {
+    if (outcome && outcome.error && state.attentionRuns[runId]) {
       showError(runErrorMessage(outcome.error));
+    }
+    if (showCancelNote) {
+      appendRunNote('اجرا لغو شد.');
     }
     renderSessions();
     updateComposerState();
-    refreshSessionsQuiet();
+    if (wasActive || state.attentionRuns[runId]) {
+      refreshSessionsQuiet();
+    }
   }
 
   /* ---------- REST baseline ---------- */
@@ -1035,10 +1366,16 @@
     state.usage = null;
     state.lastSeq = 0;
     state.endedRuns = Object.create(null);
+    state.runOutcomes = Object.create(null);
+    state.attentionRuns = Object.create(null);
+    state.approvals = Object.create(null);
+    state.cancelling = false;
+    state.reconnectNotice = false;
     state.activeRunId = null;
     var sess = sessionById(id);
     if (sess && sess.active_run_id) {
       state.activeRunId = sess.active_run_id;
+      state.attentionRuns[sess.active_run_id] = true;
     }
     showError('');
     resetTranscript();
@@ -1197,11 +1534,19 @@
         return;
       }
       els.input.value = '';
-      if (resp && typeof resp.run_id === 'string' && resp.run_id && !state.endedRuns[resp.run_id]) {
-        // The SSE run.started/run.completed events can arrive before this
-        // response; never re-activate a run that already ended.
-        state.activeRunId = resp.run_id;
-        markSessionActive(resp.run_id);
+      if (resp && typeof resp.run_id === 'string' && resp.run_id) {
+        state.attentionRuns[resp.run_id] = true;
+        if (state.endedRuns[resp.run_id]) {
+          // The run finished before this 202 response arrived; surface its
+          // error/success state instead of re-locking the composer.
+          var done = state.runOutcomes[resp.run_id];
+          if (done && done.error) {
+            showError(runErrorMessage(done.error));
+          }
+        } else {
+          state.activeRunId = resp.run_id;
+          markSessionActive(resp.run_id);
+        }
       } else if (resp && typeof resp.message_id === 'string') {
         upsertUser(resp.message_id, text);
       }
@@ -1233,6 +1578,7 @@
     els.composer = document.getElementById('composer');
     els.input = document.getElementById('message-input');
     els.sendButton = document.getElementById('send-button');
+    els.cancelButton = document.getElementById('cancel-button');
     els.newButton = document.getElementById('new-session');
     if (!els.list || !els.newButton || !els.chat || !els.composer) {
       return;
@@ -1240,6 +1586,7 @@
 
     els.newButton.addEventListener('click', createSession);
     els.sendButton.addEventListener('click', sendMessage);
+    els.cancelButton.addEventListener('click', cancelRun);
     els.input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
