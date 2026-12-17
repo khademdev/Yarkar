@@ -459,7 +459,7 @@ func TestDeriveTitle(t *testing.T) {
 		{"windows newlines", "خط اول\r\nخط دوم", "خط اول خط دوم"},
 		{"empty", "", DefaultTitle},
 		{"only whitespace", " \n\t \r\n", DefaultTitle},
-		{"preserves zwnj", "برنامه‌نویسی", "برنامه‌نویسی"},
+		{"preserves zwnj", "برنامه\u200cنویسی", "برنامه\u200cنویسی"},
 		{"long input capped", strings.Repeat("ب", maxTitleRunes+25), strings.Repeat("ب", maxTitleRunes)},
 	}
 	for _, tc := range cases {
