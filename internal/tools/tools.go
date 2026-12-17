@@ -77,9 +77,9 @@ func NewRegistry(ts ...Tool) *Registry {
 	return r
 }
 
-// NewDefaultRegistry returns the M1 tool set.
+// NewDefaultRegistry returns the built-in tool set.
 func NewDefaultRegistry() *Registry {
-	return NewRegistry(NewReadFile(), NewEditFile(), NewListDir())
+	return NewRegistry(NewReadFile(), NewEditFile(), NewWriteFile(), NewListDir())
 }
 
 // Register adds or replaces a tool by name.
