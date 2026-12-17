@@ -1,0 +1,51 @@
+# Dangerous-pattern rules for Yarkar (schema_version 1).
+#
+# Patterns are Go regular expressions (RE2) matched case-insensitively.
+# Command patterns run against the whole normalized command. Path patterns
+# run against the lower-cased, slash-separated, cleaned path.
+schema_version = 1
+
+[[command_rules]]
+name = "rm_recursive"
+pattern = '\brm(?:\.exe)?\b[^;&|\n]*\s(?:-[a-z]*r[a-z]*\b|--recursive\b)'
+reason = "recursive delete (rm -r, rm -rf)"
+
+[[command_rules]]
+name = "git_push_force"
+pattern = '\bgit\s+push\b[^;&|\n]*(?:--force\b|--force-with-lease\b|\s-f\b)'
+reason = "force push (git push --force)"
+
+[[command_rules]]
+name = "git_reset_hard"
+pattern = '\bgit\s+reset\b[^;&|\n]*--hard\b'
+reason = "hard reset (git reset --hard) discards changes"
+
+[[command_rules]]
+name = "chmod_recursive"
+pattern = '\bchmod\b[^;&|\n]*(?:\s-R\b|\s-[a-z]*R[a-z]*\b)'
+reason = "recursive permission change (chmod -R)"
+
+[[command_rules]]
+name = "curl_pipe_shell"
+pattern = '\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|fish|python3?|perl|node)\b'
+reason = "download piped into a shell or interpreter"
+
+[[path_rules]]
+name = "ssh_directory"
+pattern = '(^|/)\.ssh(/|$)'
+reason = "path inside ~/.ssh"
+
+[[path_rules]]
+name = "credentials"
+pattern = '(^|/)(?:\.aws/credentials|\.netrc|\.git-credentials|\.npmrc|\.pypirc|id_rsa|id_ed25519|id_ecdsa)(/|$)'
+reason = "credential file"
+
+[[path_rules]]
+name = "unix_system_dirs"
+pattern = '^/(?:etc|usr|bin|sbin|boot|dev|proc|sys|lib|lib64|var)(/|$)'
+reason = "system directory"
+
+[[path_rules]]
+name = "windows_system_dirs"
+pattern = '^[a-z]:/(?:windows|program files|program files \(x86\)|programdata)(/|$)'
+reason = "system directory"

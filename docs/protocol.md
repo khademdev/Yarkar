@@ -305,6 +305,18 @@ Response `200 OK`:
 
 The stream emits `approval.resolved` followed by execution of the tool call.
 
+When the answer is `allow` with `scope: "session"` for a `write` or
+`execute` call, the server remembers a session-scoped grant for that tool and
+its normalized target: the resolved project-root relative path for file tools,
+or the normalized command for `run_command`. Later calls in the same session
+with the same tool and target execute without a new `approval.requested`
+event and without a new `approval.resolved` event. A different target still
+asks. Grants are in memory for the server process lifetime only, are never
+inherited by another session, and are cleared on shutdown. The `dangerous`
+class can never be granted for a session (`session_scope_forbidden`). The
+`approval.resolved` event for a session-scoped allow keeps
+`scope: "session"` and `by: "user"`.
+
 ## 6. Event types
 
 All `data` payloads below are the value of the envelope's `data` field.
@@ -347,7 +359,9 @@ Details:
   `{ "kind": "command", "text": "<exact shell command>" }` or
   `{ "kind": "path", "text": "<resolved path>" }`.
 - `approval.requested.permission_class`: `write`, `execute`, or `dangerous`.
-  `read` never asks for approval.
+  `read` never asks for approval. A call that matches a dangerous pattern
+  (for example `rm -rf`, a force push, or a path inside `~/.ssh`) is reported
+  as `dangerous`, and `summary` includes the rule reason.
 - `approval.resolved.by`: `user` (answered through the API) or `system`
   (auto-denied because the run was cancelled).
 - `usage` is emitted at most once per run, after `message.completed` of the

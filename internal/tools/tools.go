@@ -59,6 +59,21 @@ type Previewer interface {
 	Preview(ctx context.Context, args json.RawMessage, env ToolEnv) (kind, text string, err error)
 }
 
+// Classifier is implemented by tools that can raise a call's permission class
+// from the dangerous-pattern rules (for example a command or a protected
+// path). It returns the effective class and, for dangerous calls, a reason.
+type Classifier interface {
+	Classify(args json.RawMessage, env ToolEnv) (class PermissionClass, reason string)
+}
+
+// ApprovalKeyer is implemented by tools that provide the normalized target
+// used for session-scoped approvals, for example the resolved project-root
+// relative path for file tools or the normalized command for run_command.
+// An empty return falls back to the tool's raw arguments.
+type ApprovalKeyer interface {
+	ApprovalKey(args json.RawMessage, env ToolEnv) string
+}
+
 // Registry holds tools by name. It is safe for concurrent reads and is built
 // at startup; Register exists so future plugin or MCP tools can be added
 // without refactoring the agent loop.

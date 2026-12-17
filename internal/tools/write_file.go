@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/khademdev/yarkar/internal/permission"
 )
 
 const maxWriteBytes = 4 << 20
@@ -46,6 +48,33 @@ func (WriteFile) Schema() json.RawMessage { return writeFileSchema }
 
 // Permission implements Tool.
 func (WriteFile) Permission() PermissionClass { return PermWrite }
+
+// Classify implements Classifier: write_file is dangerous when the target
+// path matches a dangerous path rule.
+func (WriteFile) Classify(args json.RawMessage, env ToolEnv) (PermissionClass, string) {
+	var a writeFileArgs
+	if err := decodeArgs(args, &a); err != nil {
+		return PermWrite, ""
+	}
+	if class, reason := permission.ClassifyPath(a.Path, env.ProjectRoot); class == permission.Dangerous {
+		return PermDangerous, reason
+	}
+	return PermWrite, ""
+}
+
+// ApprovalKey implements ApprovalKeyer with the resolved path relative to the
+// project root, so "new.txt" and "./new.txt" share one session grant.
+func (WriteFile) ApprovalKey(args json.RawMessage, env ToolEnv) string {
+	var a writeFileArgs
+	if err := decodeArgs(args, &a); err != nil {
+		return ""
+	}
+	_, rel, err := resolveNewPath(env.ProjectRoot, a.Path)
+	if err != nil {
+		return ""
+	}
+	return rel
+}
 
 // writePlan is a validated new file that has not been written yet.
 type writePlan struct {

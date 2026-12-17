@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/khademdev/yarkar/internal/permission"
 	"github.com/khademdev/yarkar/internal/prompt"
 	"github.com/khademdev/yarkar/internal/provider"
 	"github.com/khademdev/yarkar/internal/session"
@@ -74,6 +75,7 @@ type Server struct {
 	runWG        sync.WaitGroup
 	approvalsMu  sync.Mutex
 	approvals    map[string]*pendingApproval
+	grants       *permission.AllowStore
 	httpSrv      *http.Server
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -158,6 +160,7 @@ func New(opts Options) (*Server, error) {
 		maxSteps:     opts.MaxSteps,
 		runs:         make(map[string]*activeRun),
 		approvals:    make(map[string]*pendingApproval),
+		grants:       permission.NewAllowStore(),
 		ctx:          ctx,
 		cancel:       cancel,
 	}
@@ -200,6 +203,7 @@ func (s *Server) Serve() error {
 // is done. It also cancels the server context so long-lived streams stop.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.cancel()
+	s.grants.ClearAll()
 	err := s.httpSrv.Shutdown(ctx)
 	// Wait for active runs to store their terminal events, bounded by ctx.
 	done := make(chan struct{})
@@ -220,6 +224,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // Close stops the server immediately.
 func (s *Server) Close() error {
 	s.cancel()
+	s.grants.ClearAll()
 	return s.httpSrv.Close()
 }
 
