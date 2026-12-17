@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/khademdev/yarkar/internal/i18n"
 )
@@ -145,7 +150,7 @@ func TestHelp(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, errOut)
 	}
-	for _, want := range []string{fa.T("app.tagline"), fa.T("cli.usage"), "--config", "--project", "--lang", "--version"} {
+	for _, want := range []string{fa.T("app.tagline"), fa.T("cli.usage"), "--config", "--project", "--lang", "--no-open", "--port", "--version"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help missing %q:\n%s", want, out)
 		}
@@ -169,24 +174,358 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-func TestNoArgsPrintsServerSoon(t *testing.T) {
-	setupHome(t)
-	fa := i18n.New(i18n.LangFA)
-	code, out, errOut := runCLI(t, context.Background(), "")
-	if code != 0 {
-		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, errOut)
+// syncBuffer is a goroutine-safe writer for servers that log from another
+// goroutine while the test reads the output.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (w *syncBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.b = append(w.b, p...)
+	return len(p), nil
+}
+
+func (w *syncBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.b)
+}
+
+var tokenURLRe = regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+/\?token=[A-Za-z0-9_-]+`)
+
+func waitForTokenURL(t *testing.T, w *syncBuffer) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if m := tokenURLRe.FindString(w.String()); m != "" {
+			return m
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for server URL; output so far: %q", w.String())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(out, fa.T("cli.server_soon")) {
-		t.Errorf("output = %q, want server-soon message", out)
+}
+
+func portFromURL(t *testing.T, tokenURL string) int {
+	t.Helper()
+	re := regexp.MustCompile(`^http://127\.0\.0\.1:([0-9]+)/\?token=`)
+	m := re.FindStringSubmatch(tokenURL)
+	if m == nil {
+		t.Fatalf("URL %q does not match http://127.0.0.1:<port>/?token=...", tokenURL)
 	}
-	if errOut != "" {
-		t.Errorf("stderr = %q, want empty", errOut)
+	port, err := strconv.Atoi(m[1])
+	if err != nil || port <= 0 || port > 65535 {
+		t.Fatalf("invalid port in %q: %v", tokenURL, err)
+	}
+	return port
+}
+
+func localHTTPClient(noRedirect bool) *http.Client {
+	return &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if noRedirect {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+}
+
+func TestServerModeNoArgsOpensBrowserAndShutsDown(t *testing.T) {
+	home := setupHome(t)
+	t.Setenv("YARKAR_API_KEY", "sk-server-secret")
+	t.Setenv("YARKAR_MODEL", "test-model")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	dir := t.TempDir()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &syncBuffer{}
+	errOut := &syncBuffer{}
+	opened := make(chan string, 1)
+	opener := func(u string) error {
+		opened <- u
+		return nil
+	}
+	done := make(chan int, 1)
+	go func() {
+		done <- runWithOpener(ctx, []string{"--project", dir}, strings.NewReader(""), out, errOut, opener)
+	}()
+
+	var tokenURL string
+	select {
+	case tokenURL = <-opened:
+	case <-time.After(5 * time.Second):
+		t.Fatal("browser opener was not called")
+	}
+	if !strings.Contains(out.String(), tokenURL) {
+		t.Errorf("stdout %q does not contain the token URL", out.String())
+	}
+	portFromURL(t, tokenURL)
+	token := tokenURL[strings.Index(tokenURL, "token=")+len("token="):]
+	if len(token) != 43 {
+		t.Errorf("token length = %d, want 43", len(token))
 	}
 
+	client := localHTTPClient(true)
+	base := tokenURL[:strings.Index(tokenURL, "/?")]
+	resp, err := client.Get(base + "/v1/health")
+	if err != nil {
+		t.Fatalf("health request: %v", err)
+	}
+	var health map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		resp.Body.Close()
+		t.Fatalf("decode health: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || health["status"] != "ok" || health["protocol"] != "v1" || health["version"] != version {
+		t.Errorf("health status=%d body=%v", resp.StatusCode, health)
+	}
+
+	// Token URL sets the auth cookie and redirects to /.
+	resp, err = client.Get(tokenURL)
+	if err != nil {
+		t.Fatalf("token URL request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Errorf("token URL status=%d Location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Session store directory is under ~/.yarkar/sessions.
+	info, err := os.Stat(filepath.Join(home, ".yarkar", "sessions"))
+	if err != nil || !info.IsDir() {
+		t.Errorf("session dir: info=%v err=%v", info, err)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit = %d, want 0 (stderr: %s)", code, errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not shut down on cancel")
+	}
+	if errOut.String() != "" {
+		t.Errorf("stderr = %q, want empty", errOut.String())
+	}
+	if strings.Contains(out.String()+errOut.String(), "sk-server-secret") {
+		t.Error("API key leaked in output")
+	}
+
+	// The listener is closed after shutdown.
+	if resp, err := client.Get(base + "/v1/health"); err == nil {
+		resp.Body.Close()
+		t.Error("health request succeeded after shutdown")
+	}
+}
+
+func TestServerModeNoOpenSkipsBrowser(t *testing.T) {
+	setupHome(t)
+	t.Setenv("YARKAR_API_KEY", "sk-test")
+	t.Setenv("YARKAR_MODEL", "test-model")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	dir := t.TempDir()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &syncBuffer{}
+	errOut := &syncBuffer{}
+	var opened atomic.Bool
+	opener := func(string) error {
+		opened.Store(true)
+		return nil
+	}
+	done := make(chan int, 1)
+	go func() {
+		done <- runWithOpener(ctx, []string{"--no-open", "--project", dir}, strings.NewReader(""), out, errOut, opener)
+	}()
+
+	tokenURL := waitForTokenURL(t, out)
+	portFromURL(t, tokenURL)
+	if opened.Load() {
+		t.Error("browser opener was called despite --no-open")
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit = %d, want 0 (stderr: %s)", code, errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not shut down on cancel")
+	}
+	if errOut.String() != "" {
+		t.Errorf("stderr = %q, want empty", errOut.String())
+	}
+}
+
+func TestServerModePortFlagOverridesConfig(t *testing.T) {
+	setupHome(t)
+	t.Setenv("YARKAR_API_KEY", "sk-test")
+	t.Setenv("YARKAR_MODEL", "test-model")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, ".yarkar")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	// Config fixes port 1; --port 0 must override it with an ephemeral port.
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("schema_version = 1\nport = 1\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &syncBuffer{}
+	errOut := &syncBuffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- runWithOpener(ctx, []string{"--no-open", "--port", "0", "--project", dir}, strings.NewReader(""), out, errOut, nil)
+	}()
+
+	tokenURL := waitForTokenURL(t, out)
+	if port := portFromURL(t, tokenURL); port == 1 {
+		t.Errorf("port = 1, want --port to override config port")
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit = %d, want 0 (stderr: %s)", code, errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not shut down on cancel")
+	}
+}
+
+func TestServerModeInvalidPort(t *testing.T) {
+	setupHome(t)
+	for _, port := range []string{"70000", "-5"} {
+		code, out, errOut := runCLI(t, context.Background(), "", "--no-open", "--port", port)
+		if code != 2 {
+			t.Errorf("--port %s exit = %d, want 2 (stderr: %s)", port, code, errOut)
+		}
+		if out != "" {
+			t.Errorf("--port %s stdout = %q, want empty", port, out)
+		}
+		if !strings.Contains(errOut, "invalid port") {
+			t.Errorf("--port %s stderr = %q, want invalid port error", port, errOut)
+		}
+	}
+}
+
+func TestServerModeMissingAPIKey(t *testing.T) {
+	setupHome(t)
+	t.Setenv("YARKAR_MODEL", "test-model")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	fa := i18n.New(i18n.LangFA)
+	code, out, errOut := runCLI(t, context.Background(), "", "--no-open", "--project", t.TempDir())
+	if code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, want empty (no URL printed)", out)
+	}
+	if !strings.Contains(errOut, fa.T("cli.missing_api_key")) {
+		t.Errorf("stderr = %q, want missing API key message", errOut)
+	}
+}
+
+func TestServerModeMissingModel(t *testing.T) {
+	setupHome(t)
+	t.Setenv("YARKAR_API_KEY", "sk-test")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	code, out, errOut := runCLI(t, context.Background(), "", "--no-open", "--project", t.TempDir())
+	if code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, want empty (no URL printed)", out)
+	}
+	if !strings.Contains(errOut, "model is not set") {
+		t.Errorf("stderr = %q, want model error", errOut)
+	}
+}
+
+func TestServerModeInvalidConfigDoesNotStart(t *testing.T) {
+	setupHome(t)
+	t.Setenv("YARKAR_API_KEY", "sk-test")
+	t.Setenv("YARKAR_MODEL", "test-model")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, ".yarkar")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("schema_version = 1\napi_key = \"sk-config-secret\"\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	code, out, errOut := runCLI(t, context.Background(), "", "--no-open", "--project", dir)
+	if code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, want empty", out)
+	}
+	if !strings.Contains(errOut, "api_key is not allowed") {
+		t.Errorf("stderr = %q, want api_key rejection", errOut)
+	}
+	if strings.Contains(out+errOut, "sk-config-secret") {
+		t.Error("config secret leaked in output")
+	}
+}
+
+func TestServerModeBrowserOpenFailureStillServes(t *testing.T) {
+	setupHome(t)
+	t.Setenv("YARKAR_API_KEY", "sk-test")
+	t.Setenv("YARKAR_MODEL", "test-model")
+	t.Setenv("YARKAR_BASE_URL", "http://127.0.0.1:1")
+	t.Setenv("YARKAR_LANG", "en")
 	en := i18n.New(i18n.LangEN)
-	code, out, _ = runCLI(t, context.Background(), "", "--lang", "en")
-	if code != 0 || !strings.Contains(out, en.T("cli.server_soon")) {
-		t.Errorf("code=%d out=%q", code, out)
+	dir := t.TempDir()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &syncBuffer{}
+	errOut := &syncBuffer{}
+	opener := func(string) error { return errors.New("no browser here") }
+	done := make(chan int, 1)
+	go func() {
+		done <- runWithOpener(ctx, []string{"--project", dir}, strings.NewReader(""), out, errOut, opener)
+	}()
+
+	tokenURL := waitForTokenURL(t, out)
+	client := localHTTPClient(true)
+	base := tokenURL[:strings.Index(tokenURL, "/?")]
+	resp, err := client.Get(base + "/v1/health")
+	if err != nil {
+		t.Fatalf("health request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("health status = %d, want 200", resp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit = %d, want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not shut down on cancel")
+	}
+	if !strings.Contains(errOut.String(), en.T("cli.browser_failed")) {
+		t.Errorf("stderr = %q, want browser failure notice", errOut.String())
 	}
 }
 

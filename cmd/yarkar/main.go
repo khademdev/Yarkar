@@ -14,12 +14,15 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/khademdev/yarkar/internal/agent"
 	"github.com/khademdev/yarkar/internal/config"
 	"github.com/khademdev/yarkar/internal/i18n"
 	"github.com/khademdev/yarkar/internal/prompt"
 	"github.com/khademdev/yarkar/internal/provider"
+	"github.com/khademdev/yarkar/internal/server"
+	"github.com/khademdev/yarkar/internal/session"
 	"github.com/khademdev/yarkar/internal/tools"
 )
 
@@ -35,6 +38,12 @@ func main() {
 
 // run executes the CLI and returns the process exit code.
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runWithOpener(ctx, args, stdin, stdout, stderr, nil)
+}
+
+// runWithOpener is run with an optional browser opener for tests. A nil opener
+// uses the platform default.
+func runWithOpener(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, opener func(string) error) int {
 	cat := i18n.New(i18n.ParseLang(scanLangFlag(args)))
 
 	fs := flag.NewFlagSet("yarkar", flag.ContinueOnError)
@@ -42,6 +51,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	configPath := fs.String("config", "", "")
 	projectPath := fs.String("project", "", "")
 	langFlag := fs.String("lang", "", "")
+	noOpen := fs.Bool("no-open", false, "")
+	portFlag := fs.Int("port", 0, "")
 	showVersion := fs.Bool("version", false, "")
 	showHelp := fs.Bool("help", false, "")
 	fs.BoolVar(showHelp, "h", false, "")
@@ -68,6 +79,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return 2
 		}
 		cat = i18n.New(i18n.Lang(*langFlag))
+	}
+	portSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			portSet = true
+		}
+	})
+	if portSet && (*portFlag < 0 || *portFlag > 65535) {
+		fmt.Fprintln(stderr, cat.Tf("cli.error", fmt.Sprintf("invalid port %d: must be between 0 and 65535", *portFlag)))
+		return 2
 	}
 
 	instruction := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -100,11 +121,31 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	})
 
 	if instruction == "" {
-		if *langFlag == "" && cfgErr == nil {
+		if cfgErr != nil {
+			fmt.Fprintln(stderr, cat.Tf("cli.error", cfgErr.Error()))
+			return 1
+		}
+		if *langFlag == "" {
 			cat = i18n.New(i18n.ParseLang(string(cfg.Lang)))
 		}
-		fmt.Fprintln(stdout, cat.T("cli.server_soon"))
-		return 0
+		if cfg.APIKey == "" {
+			fmt.Fprintln(stderr, cat.T("cli.missing_api_key"))
+			return 1
+		}
+		port := cfg.Port
+		if portSet {
+			port = *portFlag
+		}
+		return runServer(ctx, serverConfig{
+			projectRoot: projectRoot,
+			cfg:         cfg,
+			port:        port,
+			cat:         cat,
+			stdout:      stdout,
+			stderr:      stderr,
+			noOpen:      *noOpen,
+			opener:      opener,
+		})
 	}
 
 	if cfgErr != nil {
@@ -214,8 +255,93 @@ func printUsage(w io.Writer, cat *i18n.Catalog) {
 	fmt.Fprintf(w, "  --config string    %s\n", cat.T("cli.flag.config"))
 	fmt.Fprintf(w, "  --project string   %s\n", cat.T("cli.flag.project"))
 	fmt.Fprintf(w, "  --lang string      %s\n", cat.T("cli.flag.lang"))
+	fmt.Fprintf(w, "  --no-open          %s\n", cat.T("cli.flag.no_open"))
+	fmt.Fprintf(w, "  --port int         %s\n", cat.T("cli.flag.port"))
 	fmt.Fprintf(w, "  --version          %s\n", cat.T("cli.flag.version"))
 	fmt.Fprintf(w, "  -h, --help         %s\n", cat.T("cli.flag.help"))
+}
+
+// serverConfig groups the inputs of server mode.
+type serverConfig struct {
+	projectRoot string
+	cfg         config.Config
+	port        int
+	cat         *i18n.Catalog
+	stdout      io.Writer
+	stderr      io.Writer
+	noOpen      bool
+	opener      func(string) error
+}
+
+// runServer starts the local server, prints its token URL, opens the browser
+// unless --no-open is set, and blocks until ctx is cancelled (Ctrl+C) or the
+// server stops. Shutdown waits for active runs to store their terminal events.
+func runServer(ctx context.Context, sc serverConfig) int {
+	storeDir, err := session.DefaultDir()
+	if err != nil {
+		fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+		return 1
+	}
+	store, err := session.NewStore(storeDir)
+	if err != nil {
+		fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+		return 1
+	}
+	prov, err := provider.NewOpenAI(provider.OpenAIOptions{
+		BaseURL: sc.cfg.BaseURL,
+		APIKey:  sc.cfg.APIKey,
+	})
+	if err != nil {
+		fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+		return 1
+	}
+	srv, err := server.New(server.Options{
+		Version:     version,
+		Port:        sc.port,
+		Store:       store,
+		ProjectRoot: sc.projectRoot,
+		Provider:    prov,
+		Model:       sc.cfg.Model,
+	})
+	if err != nil {
+		fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+		return 1
+	}
+
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve() }()
+	fmt.Fprintln(sc.stdout, srv.TokenURL())
+
+	if !sc.noOpen {
+		open := sc.opener
+		if open == nil {
+			open = openBrowser
+		}
+		if err := open(srv.TokenURL()); err != nil {
+			fmt.Fprintln(sc.stderr, sc.cat.T("cli.browser_failed"))
+		}
+	}
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+			return 1
+		}
+		if err := <-serveDone; err != nil {
+			fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+			return 1
+		}
+		return 0
+	case err := <-serveDone:
+		if err != nil {
+			fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))
+			return 1
+		}
+		return 0
+	}
 }
 
 // readLines starts one goroutine that reads stdin lines for approval prompts.

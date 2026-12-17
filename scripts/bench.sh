@@ -77,8 +77,9 @@ else
   echo "cold_start_min_ms: $min"
 fi
 
-# Memory: peak RSS of a `--version` run is an upper bound only. Idle RSS for
-# the core process is measured once server mode exists (M2).
+# Memory: peak RSS of a `--version` run is an upper bound only. Idle RSS is
+# measured from a running server started with a temporary home and dummy
+# provider settings (server startup never contacts the provider).
 mem_line=""
 if [ -x /usr/bin/time ]; then
   tmp_time="$(mktemp)"
@@ -91,4 +92,58 @@ if [ -n "$mem_line" ]; then
 else
   echo "peak_rss_upper_bound_version_run: unavailable (needs GNU /usr/bin/time)"
 fi
-echo "idle_rss: not applicable in M1 (server mode arrives in M2)"
+measure_idle_rss() {
+  tmp_home="$(mktemp -d)"
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      if command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+        bin_abs="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
+        win_bin="$(cygpath -w "$bin_abs")"
+        win_tmp="$(cygpath -w "$tmp_home")"
+        script_dir="$(cd "$(dirname "$0")" && pwd)"
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$script_dir/idle_rss.ps1")" -Binary "$win_bin" -WorkDir "$win_tmp" 2>/dev/null || echo "idle_rss: unavailable (powershell measurement failed)"
+      else
+        echo "idle_rss: unavailable (needs powershell.exe and cygpath on Windows)"
+      fi
+      ;;
+    *)
+      server_out="$tmp_home/server-out.txt"
+      env HOME="$tmp_home" USERPROFILE="$tmp_home" \
+        YARKAR_API_KEY="bench-key" YARKAR_MODEL="bench-model" YARKAR_BASE_URL="http://127.0.0.1:1" \
+        "$BIN" --no-open --project "$tmp_home" >"$server_out" 2>"$tmp_home/server-err.txt" &
+      server_pid=$!
+      ready=0
+      for _ in $(seq 1 50); do
+        if grep -q 'token=' "$server_out" 2>/dev/null; then ready=1; break; fi
+        sleep 0.1
+      done
+      if [ "$ready" -eq 1 ]; then
+        sleep 0.2
+        rss_kb=""
+        rss_source=""
+        if [ -r "/proc/$server_pid/status" ]; then
+          rss_kb="$(awk '/^VmRSS:/ {print $2}' "/proc/$server_pid/status" 2>/dev/null || true)"
+          rss_source="procfs VmRSS"
+        fi
+        if [ -z "$rss_kb" ] && command -v ps >/dev/null 2>&1; then
+          rss_ps="$(ps -o rss= -p "$server_pid" 2>/dev/null | tr -d ' ' || true)"
+          if [ -n "$rss_ps" ]; then rss_kb="$rss_ps"; rss_source="ps rss"; fi
+        fi
+        if [ -n "$rss_kb" ]; then
+          rss_mb="$(awk -v k="$rss_kb" 'BEGIN { printf "%.2f", k / 1024 }')"
+          echo "idle_rss_source: $rss_source"
+          echo "idle_rss_kb: $rss_kb"
+          echo "idle_rss_mb: $rss_mb"
+        else
+          echo "idle_rss: unavailable (no memory measurement tool found)"
+        fi
+      else
+        echo "idle_rss: unavailable (server did not start)"
+      fi
+      kill "$server_pid" 2>/dev/null || true
+      wait "$server_pid" 2>/dev/null || true
+      ;;
+  esac
+  rm -rf "$tmp_home"
+}
+measure_idle_rss
