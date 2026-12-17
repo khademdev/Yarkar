@@ -101,8 +101,8 @@ func TestRunTextOnly(t *testing.T) {
 	if reqs[0].Model != "test-model" || reqs[0].System != "system prompt" {
 		t.Errorf("request = %+v", reqs[0])
 	}
-	if len(reqs[0].Tools) != 3 {
-		t.Errorf("tool schemas = %d, want 3", len(reqs[0].Tools))
+	if len(reqs[0].Tools) != 4 {
+		t.Errorf("tool schemas = %d, want 4", len(reqs[0].Tools))
 	}
 	for _, ts := range reqs[0].Tools {
 		if ts.Name == "" || ts.Description == "" || len(ts.Parameters) == 0 {
@@ -630,8 +630,8 @@ func TestRunNilRegistryUsesDefaults(t *testing.T) {
 	if _, err := a.Run(context.Background(), "hi"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got := len(mock.Requests()[0].Tools); got != 3 {
-		t.Errorf("tool schemas = %d, want 3 default tools", got)
+	if got := len(mock.Requests()[0].Tools); got != 4 {
+		t.Errorf("tool schemas = %d, want 4 default tools", got)
 	}
 }
 
