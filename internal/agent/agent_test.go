@@ -319,6 +319,82 @@ func TestRunEditFileApprovalDeny(t *testing.T) {
 	}
 }
 
+func TestRunDangerousPathRaisesPermissionClass(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".ssh/config", "Host example\n")
+	mock := provider.NewMock(
+		provider.MockResponse{Events: []provider.Event{
+			toolCallEvent(0, "call_1", "edit_file", `{"path":".ssh/config","old":"Host example","new":"Host other"}`),
+			finishEvent(provider.FinishToolCalls),
+		}},
+		provider.MockResponse{Events: []provider.Event{
+			textEvent("done"),
+			finishEvent(provider.FinishStop),
+		}},
+	)
+	var approvalReq ApprovalRequest
+	a := &Agent{
+		Provider:    mock,
+		Model:       "m",
+		Registry:    tools.NewDefaultRegistry(),
+		ProjectRoot: root,
+		Approve: func(ctx context.Context, req ApprovalRequest) (bool, error) {
+			approvalReq = req
+			return false, nil
+		},
+	}
+	if _, err := a.Run(context.Background(), "edit ssh config"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if approvalReq.Permission != tools.PermDangerous {
+		t.Errorf("Permission = %q, want dangerous", approvalReq.Permission)
+	}
+	if approvalReq.Reason == "" || !strings.Contains(approvalReq.Summary, approvalReq.Reason) {
+		t.Errorf("Reason = %q, Summary = %q", approvalReq.Reason, approvalReq.Summary)
+	}
+	if approvalReq.Target != ".ssh/config" {
+		t.Errorf("Target = %q, want .ssh/config", approvalReq.Target)
+	}
+}
+
+func TestRunSafeEditPermissionClassAndTarget(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.go", "hello\n")
+	mock := provider.NewMock(
+		provider.MockResponse{Events: []provider.Event{
+			toolCallEvent(0, "call_1", "edit_file", `{"path":"./main.go","old":"hello","new":"hi"}`),
+			finishEvent(provider.FinishToolCalls),
+		}},
+		provider.MockResponse{Events: []provider.Event{
+			textEvent("done"),
+			finishEvent(provider.FinishStop),
+		}},
+	)
+	var approvalReq ApprovalRequest
+	a := &Agent{
+		Provider:    mock,
+		Model:       "m",
+		Registry:    tools.NewDefaultRegistry(),
+		ProjectRoot: root,
+		Approve: func(ctx context.Context, req ApprovalRequest) (bool, error) {
+			approvalReq = req
+			return false, nil
+		},
+	}
+	if _, err := a.Run(context.Background(), "edit main"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if approvalReq.Permission != tools.PermWrite {
+		t.Errorf("Permission = %q, want write", approvalReq.Permission)
+	}
+	if approvalReq.Reason != "" || approvalReq.Summary != "Edit ./main.go" {
+		t.Errorf("Reason = %q, Summary = %q", approvalReq.Reason, approvalReq.Summary)
+	}
+	if approvalReq.Target != "main.go" {
+		t.Errorf("Target = %q, want main.go", approvalReq.Target)
+	}
+}
+
 func TestRunNoApproverDeniesWrite(t *testing.T) {
 	root := t.TempDir()
 	path := writeFile(t, root, "a.txt", "old")

@@ -22,6 +22,8 @@ type pendingApproval struct {
 	id         string
 	sessionID  string
 	runID      string
+	tool       string
+	target     string
 	permission tools.PermissionClass
 	resolved   bool
 	decision   string
@@ -37,11 +39,19 @@ func (s *Server) requestApproval(run *activeRun, ctx context.Context, req agent.
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	// A session-scoped grant covers safe write/execute calls for the same
+	// tool and normalized target without a new approval request.
+	if (req.Permission == tools.PermWrite || req.Permission == tools.PermExecute) &&
+		s.grants.Allowed(run.sessionID, req.Tool, req.Target) {
+		return true, nil
+	}
 	approvalID := newID("apr_")
 	apr := &pendingApproval{
 		id:         approvalID,
 		sessionID:  run.sessionID,
 		runID:      run.id,
+		tool:       req.Tool,
+		target:     req.Target,
 		permission: req.Permission,
 		ch:         make(chan approvalDecision, 1),
 	}
@@ -174,6 +184,11 @@ func (s *Server) handleApproval(w http.ResponseWriter, r *http.Request, sessionI
 	apr.scope = scope
 	apr.by = "user"
 	runID := apr.runID
+	// Remember session-scoped allows for safe classes only; the store also
+	// refuses dangerous and unknown classes.
+	if req.Decision == "allow" && scope == "session" {
+		s.grants.Allow(sessionID, apr.tool, apr.target, string(apr.permission))
+	}
 	s.approvalsMu.Unlock()
 
 	s.emitApprovalResolved(sessionID, runID, approvalID, req.Decision, scope, "user")

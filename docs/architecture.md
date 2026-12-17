@@ -166,7 +166,17 @@ Permission classes:
 Dangerous patterns live in a data rules file, not in scattered conditionals:
 `rm -rf`, `git push --force`, `git reset --hard`, `chmod -R`, `curl | sh`,
 writes outside the project root, and paths touching `~/.ssh`, credentials, or
-system directories.
+system directories. The file is `internal/permission/rules.toml`, embedded in
+the binary with `go:embed` and loaded by the `internal/permission` package.
+It has a `schema_version` (currently `1`), a non-empty `[[command_rules]]`
+list, and a non-empty `[[path_rules]]` list. Each rule has a unique `name`, a
+Go regular expression `pattern` (matched case-insensitively), and a
+human-readable `reason` shown in the approval summary. The loader rejects a
+wrong schema version, empty lists, empty fields, duplicate names, and invalid
+regular expressions. Commands are also checked for redirect targets and
+path-like tokens (`ClassifyCommand`); paths are checked against the rules and
+for escaping the project root (`ClassifyPath`). A call classified as dangerous
+uses the `dangerous` permission class.
 
 Design rules:
 
@@ -178,8 +188,12 @@ Design rules:
 - **Approval**: the agent pauses on a `write`, `execute`, or `dangerous` tool
   call and emits an `approval.requested` event. A client answers through the
   protocol. The permission layer enforces the decision; nothing the model reads
-  can grant itself permission. "Allow for this session" is stored per session
-  and only for specific safe commands, never for the dangerous class.
+  can grant itself permission. "Allow for this session" is stored in memory
+  per session as a (tool, normalized target) grant: the resolved relative path
+  for file tools, or the normalized command for `run_command`. A later call
+  with the same key runs without a new approval request; a different target
+  asks again. Grants are never stored for the dangerous class, are not shared
+  between sessions, and are cleared when the server shuts down.
 - **Process kill**: on timeout or cancel, kill the whole process group. Linux
   and macOS use a process group; Windows uses a Job Object through
   `golang.org/x/sys/windows` or stdlib `syscall` code isolated in a

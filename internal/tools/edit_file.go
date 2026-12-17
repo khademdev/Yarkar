@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/khademdev/yarkar/internal/permission"
 )
 
 const maxEditBytes = 4 << 20
@@ -49,6 +51,33 @@ func (EditFile) Schema() json.RawMessage { return editFileSchema }
 
 // Permission implements Tool.
 func (EditFile) Permission() PermissionClass { return PermWrite }
+
+// Classify implements Classifier: edit_file is dangerous when the target path
+// matches a dangerous path rule.
+func (EditFile) Classify(args json.RawMessage, env ToolEnv) (PermissionClass, string) {
+	var a editFileArgs
+	if err := decodeArgs(args, &a); err != nil {
+		return PermWrite, ""
+	}
+	if class, reason := permission.ClassifyPath(a.Path, env.ProjectRoot); class == permission.Dangerous {
+		return PermDangerous, reason
+	}
+	return PermWrite, ""
+}
+
+// ApprovalKey implements ApprovalKeyer with the resolved path relative to the
+// project root, so "main.go" and "./main.go" share one session grant.
+func (EditFile) ApprovalKey(args json.RawMessage, env ToolEnv) string {
+	var a editFileArgs
+	if err := decodeArgs(args, &a); err != nil {
+		return ""
+	}
+	_, rel, err := resolvePath(env.ProjectRoot, a.Path)
+	if err != nil {
+		return ""
+	}
+	return rel
+}
 
 // editPlan is a validated edit that has not been written yet.
 type editPlan struct {

@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,12 @@ type ApprovalRequest struct {
 	Summary     string
 	PreviewKind string // "diff", "path", or "command"
 	Preview     string
+	// Reason explains why a call is dangerous (empty for other classes).
+	Reason string
+	// Target is the normalized target used for session-scoped grants: the
+	// resolved project-root relative path for file tools, or the normalized
+	// command for run_command.
+	Target string
 }
 
 // Approver asks the user for permission and returns whether the call may run.
@@ -324,14 +331,34 @@ func (a *Agent) runTool(ctx context.Context, call provider.ToolCall, env tools.T
 	}
 
 	permission := tool.Permission()
+	reason := ""
+	if c, ok := tool.(tools.Classifier); ok {
+		if cls, r := c.Classify(args, env); cls != "" {
+			permission = cls
+			reason = r
+		}
+	}
 	if permission != tools.PermRead {
+		summary := approvalSummary(tool.Name(), args)
+		if reason != "" {
+			summary += " - " + reason
+		}
+		target := ""
+		if k, ok := tool.(tools.ApprovalKeyer); ok {
+			target = k.ApprovalKey(args, env)
+		}
+		if target == "" {
+			target = compactArgs(args)
+		}
 		req := ApprovalRequest{
 			CallID:      call.ID,
 			Tool:        tool.Name(),
 			Permission:  permission,
-			Summary:     approvalSummary(tool.Name(), args),
+			Summary:     summary,
 			PreviewKind: previewKind,
 			Preview:     preview,
+			Reason:      reason,
+			Target:      target,
 		}
 		if cb := a.Callbacks.OnApprovalRequested; cb != nil {
 			cb(req)
@@ -425,6 +452,16 @@ func pathPreview(args json.RawMessage) string {
 		return v.Path
 	}
 	return ""
+}
+
+// compactArgs returns the tool arguments as compact JSON, used as the
+// session-approval target when a tool has no ApprovalKeyer.
+func compactArgs(args json.RawMessage) string {
+	var b bytes.Buffer
+	if err := json.Compact(&b, args); err != nil {
+		return strings.TrimSpace(string(args))
+	}
+	return b.String()
 }
 
 // approvalSummary builds a short human-readable line for the approval prompt.
