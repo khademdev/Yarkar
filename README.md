@@ -66,6 +66,17 @@ lang = "fa"   # fa or en
 API keys are read only from `YARKAR_API_KEY`; a config file that defines
 `api_key` is rejected.
 
+### Proxy
+
+When `HTTPS_PROXY`, `HTTP_PROXY`, or `NO_PROXY` is set, the provider uses those
+environment variables (standard Go behavior). On Windows, when none of these
+variables is set, Yarkar reads the system proxy from Internet Settings
+(`ProxyEnable` and `ProxyServer`) and uses it automatically. If the provider
+answers 401 or 403 on Windows while no proxy is configured, the error message
+reminds you to set `HTTPS_PROXY` or `HTTP_PROXY`. Loopback addresses (for
+example Ollama on `127.0.0.1`) always bypass the proxy. Linux and macOS use
+only the environment variables.
+
 Flags: `--config <path>`, `--project <dir>`, `--lang fa|en`, `--no-open`,
 `--port <n>`, `--version`, `-h`/`--help`.
 

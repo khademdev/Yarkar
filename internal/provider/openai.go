@@ -41,7 +41,7 @@ func NewOpenAI(opts OpenAIOptions) (*OpenAI, error) {
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{}
+		client = &http.Client{Transport: newTransport(platformSystemProxy())}
 	}
 	return &OpenAI{
 		endpoint: base + "/chat/completions",
@@ -119,6 +119,7 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		msg := readErrorMessage(resp.Body)
+		msg += currentAuthProxyHint(resp.StatusCode)
 		kind := KindOther
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
