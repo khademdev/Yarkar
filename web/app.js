@@ -262,7 +262,7 @@
 
   /* ---------- Markdown and bidi (safe DOM only) ---------- */
 
-  var LATIN_RUN = /[A-Za-z0-9][A-Za-z0-9._\/\\:@#%+\-=~,]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9._\/\\:@#%+\-=~,]*)*/g;
+  var LATIN_RUN = /[A-Za-z0-9][A-Za-z0-9._\/\\:@#%+\-=~,]*(?:[ \t]+[A-Za-z0-9._\/\\:@#%+\-=~,]+)*/g;
 
   function appendPlainText(parent, text) {
     var re = new RegExp(LATIN_RUN.source, 'g');

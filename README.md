@@ -4,13 +4,17 @@ Yarkar is an open-source, Persian-first AI coding agent written in Go.
 
 ## Status
 
-M1 (Core) and M2 (Server + protocol) are implemented: configuration, an
-OpenAI-compatible streaming provider, the agent loop, the `read_file`,
-`edit_file`, and `list_dir` tools with approval for writes, Persian input
-normalization, fa/en message catalogs, the one-shot CLI
-(`yarkar "<instruction>"`), and the local HTTP/SSE server on `127.0.0.1` with
-a per-run token, sessions stored under `~/.yarkar/sessions`, runs, approvals,
-and cancel. The web UI arrives in M3. See
+M1 (Core), M2 (Server + protocol), and M3 (Web UI) are implemented:
+configuration, an OpenAI-compatible streaming provider, the agent loop, the
+`read_file`, `edit_file`, and `list_dir` tools with approval for writes,
+Persian input normalization, fa/en message catalogs, the one-shot CLI
+(`yarkar "<instruction>"`), the local HTTP/SSE server on `127.0.0.1` with a
+per-run token, sessions stored under `~/.yarkar/sessions`, runs, approvals,
+and cancel, and the embedded web UI in `web/` (vanilla HTML/CSS/JS, no build
+step, no CDN). The UI is RTL Persian with session list and history, live SSE
+chat streaming, safe DOM-only markdown rendering with bidi isolation for
+inline English and LTR code blocks, inline tool approval cards with diff
+previews, cancel, and localized Persian errors. See
 [docs/architecture.md](docs/architecture.md) and
 [docs/protocol.md](docs/protocol.md).
 
