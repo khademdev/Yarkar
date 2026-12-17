@@ -308,6 +308,8 @@ func (s *Store) load(id string) (*fileState, error) {
 
 	state := &fileState{events: make([]Event, 0, len(lines)-1)}
 	var activeRun *string
+	var headerTitle string
+	haveFirstUserMessage := false
 	for i, line := range lines {
 		if strings.TrimSpace(line) == "" {
 			return nil, fmt.Errorf("session %s line %d: empty line", id, i+1)
@@ -334,6 +336,7 @@ func (s *Store) load(id string) (*fileState, error) {
 			if strings.TrimSpace(hd.ProjectRoot) == "" {
 				return nil, fmt.Errorf("session %s: header is missing project_root", id)
 			}
+			headerTitle = hd.Title
 			state.session = Session{
 				ID:            id,
 				Title:         hd.Title,
@@ -363,6 +366,19 @@ func (s *Store) load(id string) (*fileState, error) {
 		})
 		if ts.After(state.session.UpdatedAt) {
 			state.session.UpdatedAt = ts
+		}
+		// A session created with the default title derives its title from the
+		// first user message on replay. This keeps the append-only file
+		// unchanged, gives existing sessions a stable title, and never
+		// overrides a title chosen explicitly at creation time.
+		if rec.Type == "user.message" && headerTitle == DefaultTitle && !haveFirstUserMessage {
+			haveFirstUserMessage = true
+			var payload struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(rec.Data, &payload) == nil {
+				state.session.Title = DeriveTitle(payload.Text)
+			}
 		}
 		switch rec.Type {
 		case EventRunStarted, EventRunCompleted, EventRunFailed, EventRunCancelled:
@@ -408,6 +424,25 @@ func newID(prefix string) (string, error) {
 		return "", fmt.Errorf("generate ID: %w", err)
 	}
 	return prefix + base32Enc.EncodeToString(buf), nil
+}
+
+// DeriveTitle builds a session title from the first user message. Runs of
+// whitespace (including line breaks and tabs) collapse to single spaces, and
+// the result is capped at maxTitleRunes runes. Empty input returns
+// DefaultTitle.
+func DeriveTitle(text string) string {
+	title := strings.Join(strings.Fields(text), " ")
+	if title == "" {
+		return DefaultTitle
+	}
+	runes := []rune(title)
+	if len(runes) > maxTitleRunes {
+		title = strings.TrimSpace(string(runes[:maxTitleRunes]))
+	}
+	if title == "" {
+		return DefaultTitle
+	}
+	return title
 }
 
 func normalizeTitle(title string) string {
