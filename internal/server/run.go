@@ -65,22 +65,37 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request, sessionI
 	s.runs[sessionID] = run
 	s.runsMu.Unlock()
 
-	if _, err := s.appendEvent(sessionID, "user.message", map[string]any{
-		"message_id": userMsgID,
-		"text":       text,
-	}); err != nil {
+	unregister := func() {
 		s.runsMu.Lock()
 		if s.runs[sessionID] == run {
 			delete(s.runs, sessionID)
 		}
 		s.runsMu.Unlock()
 		cancel()
+	}
+
+	// Read prior history after the run is registered and before storing the
+	// new user.message, so the current message is not duplicated and no other
+	// run can add events to this session in between.
+	priorEvents, err := s.store.Events(sessionID, 0)
+	if err != nil {
+		unregister()
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to read session history")
+		return
+	}
+	history := providerHistory(priorEvents)
+
+	if _, err := s.appendEvent(sessionID, "user.message", map[string]any{
+		"message_id": userMsgID,
+		"text":       text,
+	}); err != nil {
+		unregister()
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to store user message")
 		return
 	}
 
 	s.runWG.Add(1)
-	go s.executeRun(run, assistantMsgID, text)
+	go s.executeRun(run, assistantMsgID, text, history)
 
 	writeJSON(w, http.StatusAccepted, struct {
 		RunID     string `json:"run_id"`
@@ -90,7 +105,7 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request, sessionI
 
 // executeRun drives the agent loop for one run and stores every protocol
 // event in order. It always ends with exactly one terminal event.
-func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string) {
+func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string, history []provider.Message) {
 	defer s.runWG.Done()
 	defer run.cancel()
 
@@ -114,6 +129,7 @@ func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string) {
 		Registry:     s.registry,
 		ProjectRoot:  s.projectRoot,
 		SystemPrompt: s.systemPrompt,
+		History:      history,
 		MaxSteps:     s.maxSteps,
 		Approve: func(ctx context.Context, req agent.ApprovalRequest) (bool, error) {
 			return s.requestApproval(run, ctx, req)

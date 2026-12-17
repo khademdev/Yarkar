@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/khademdev/yarkar/internal/provider"
 	"github.com/khademdev/yarkar/internal/session"
 )
 
@@ -46,6 +47,74 @@ func (s *Server) handleGetMessages(w http.ResponseWriter, r *http.Request, sessi
 	writeJSON(w, http.StatusOK, struct {
 		Messages []Message `json:"messages"`
 	}{Messages: buildMessages(sessionID, events)})
+}
+
+// providerHistory rebuilds the model conversation from stored events: user
+// texts, assistant texts and tool calls, and tool results (with IsError set
+// for error and denied statuses). It shares reconstruction with GET /messages.
+func providerHistory(events []session.Event) []provider.Message {
+	msgs := buildMessages("", events)
+	out := make([]provider.Message, 0, len(msgs))
+	for _, m := range msgs {
+		switch m.Role {
+		case "user":
+			var text string
+			for _, p := range m.Content {
+				if p.Type == "text" && p.Text != nil {
+					text += *p.Text
+				}
+			}
+			out = append(out, provider.Message{Role: provider.RoleUser, Text: text})
+		case "assistant":
+			pm := provider.Message{Role: provider.RoleAssistant}
+			for _, p := range m.Content {
+				switch p.Type {
+				case "text":
+					if p.Text == nil {
+						continue
+					}
+					if pm.Text != "" {
+						pm.Text += "\n"
+					}
+					pm.Text += *p.Text
+				case "tool_call":
+					args := string(p.Arguments)
+					if args == "" {
+						args = "{}"
+					}
+					pm.ToolCalls = append(pm.ToolCalls, provider.ToolCall{
+						ID:        p.CallID,
+						Name:      p.Name,
+						Arguments: args,
+					})
+				}
+			}
+			if pm.Text == "" && len(pm.ToolCalls) == 0 {
+				continue
+			}
+			out = append(out, pm)
+		case "tool":
+			for _, p := range m.Content {
+				if p.Type != "tool_result" {
+					continue
+				}
+				content := ""
+				if p.Output != nil {
+					content = *p.Output
+				}
+				out = append(out, provider.Message{
+					Role: provider.RoleTool,
+					ToolResult: &provider.ToolResult{
+						CallID:  p.CallID,
+						Name:    p.Name,
+						Content: content,
+						IsError: p.Status != "ok",
+					},
+				})
+			}
+		}
+	}
+	return out
 }
 
 type runInfo struct {
