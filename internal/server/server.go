@@ -51,34 +51,37 @@ type Options struct {
 	Registry     *tools.Registry
 	SystemPrompt string
 	MaxSteps     int
+	// CommandTimeout bounds one run_command call. Zero uses the tool default.
+	CommandTimeout time.Duration
 }
 
 // Server is one running (or ready to run) Yarkar local server.
 type Server struct {
-	ln           net.Listener
-	port         int
-	token        string
-	version      string
-	staticFS     fs.FS
-	store        *session.Store
-	projectRoot  string
-	heartbeat    time.Duration
-	sendTimeout  time.Duration
-	hub          *eventHub
-	provider     provider.Provider
-	model        string
-	registry     *tools.Registry
-	systemPrompt string
-	maxSteps     int
-	runsMu       sync.Mutex
-	runs         map[string]*activeRun
-	runWG        sync.WaitGroup
-	approvalsMu  sync.Mutex
-	approvals    map[string]*pendingApproval
-	grants       *permission.AllowStore
-	httpSrv      *http.Server
-	ctx          context.Context
-	cancel       context.CancelFunc
+	ln             net.Listener
+	port           int
+	token          string
+	version        string
+	staticFS       fs.FS
+	store          *session.Store
+	projectRoot    string
+	heartbeat      time.Duration
+	sendTimeout    time.Duration
+	hub            *eventHub
+	provider       provider.Provider
+	model          string
+	registry       *tools.Registry
+	systemPrompt   string
+	maxSteps       int
+	commandTimeout time.Duration
+	runsMu         sync.Mutex
+	runs           map[string]*activeRun
+	runWG          sync.WaitGroup
+	approvalsMu    sync.Mutex
+	approvals      map[string]*pendingApproval
+	grants         *permission.AllowStore
+	httpSrv        *http.Server
+	ctx            context.Context
+	cancel         context.CancelFunc
 }
 
 // New binds a loopback listener and prepares the server. It never listens on
@@ -143,26 +146,27 @@ func New(opts Options) (*Server, error) {
 		systemPrompt = prompt.System()
 	}
 	s := &Server{
-		ln:           ln,
-		port:         tcpAddr.Port,
-		token:        token,
-		version:      version,
-		staticFS:     staticFS,
-		store:        opts.Store,
-		projectRoot:  projectRoot,
-		heartbeat:    heartbeat,
-		sendTimeout:  sendTimeout,
-		hub:          newEventHub(sendTimeout),
-		provider:     opts.Provider,
-		model:        opts.Model,
-		registry:     registry,
-		systemPrompt: systemPrompt,
-		maxSteps:     opts.MaxSteps,
-		runs:         make(map[string]*activeRun),
-		approvals:    make(map[string]*pendingApproval),
-		grants:       permission.NewAllowStore(),
-		ctx:          ctx,
-		cancel:       cancel,
+		ln:             ln,
+		port:           tcpAddr.Port,
+		token:          token,
+		version:        version,
+		staticFS:       staticFS,
+		store:          opts.Store,
+		projectRoot:    projectRoot,
+		heartbeat:      heartbeat,
+		sendTimeout:    sendTimeout,
+		hub:            newEventHub(sendTimeout),
+		provider:       opts.Provider,
+		model:          opts.Model,
+		registry:       registry,
+		systemPrompt:   systemPrompt,
+		maxSteps:       opts.MaxSteps,
+		commandTimeout: opts.CommandTimeout,
+		runs:           make(map[string]*activeRun),
+		approvals:      make(map[string]*pendingApproval),
+		grants:         permission.NewAllowStore(),
+		ctx:            ctx,
+		cancel:         cancel,
 	}
 	s.httpSrv = &http.Server{
 		Handler:           http.HandlerFunc(s.serveHTTP),

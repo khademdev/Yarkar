@@ -30,6 +30,10 @@ const (
 	DefaultBaseURL = "https://api.openai.com/v1"
 	// DefaultLang is the default UI and reply language.
 	DefaultLang = "fa"
+	// DefaultCommandTimeoutSeconds is the default run_command timeout.
+	DefaultCommandTimeoutSeconds = 60
+	// MaxCommandTimeoutSeconds is the largest allowed run_command timeout.
+	MaxCommandTimeoutSeconds = 600
 )
 
 // Environment variable names. They override config files.
@@ -43,12 +47,13 @@ const (
 
 // Config is the resolved Yarkar configuration.
 type Config struct {
-	SchemaVersion int    `toml:"schema_version"`
-	BaseURL       string `toml:"base_url"`
-	Model         string `toml:"model"`
-	Lang          string `toml:"lang"`
-	Port          int    `toml:"port"`
-	APIKey        string `toml:"-"`
+	SchemaVersion         int    `toml:"schema_version"`
+	BaseURL               string `toml:"base_url"`
+	Model                 string `toml:"model"`
+	Lang                  string `toml:"lang"`
+	Port                  int    `toml:"port"`
+	CommandTimeoutSeconds int    `toml:"command_timeout_seconds"`
+	APIKey                string `toml:"-"`
 }
 
 // LoadOptions controls where configuration comes from. Empty fields fall back
@@ -67,20 +72,22 @@ type LoadOptions struct {
 
 // fileConfig mirrors the TOML file schema. API keys are intentionally absent.
 type fileConfig struct {
-	SchemaVersion int    `toml:"schema_version"`
-	BaseURL       string `toml:"base_url"`
-	Model         string `toml:"model"`
-	Lang          string `toml:"lang"`
-	Port          int    `toml:"port"`
+	SchemaVersion         int    `toml:"schema_version"`
+	BaseURL               string `toml:"base_url"`
+	Model                 string `toml:"model"`
+	Lang                  string `toml:"lang"`
+	Port                  int    `toml:"port"`
+	CommandTimeoutSeconds int    `toml:"command_timeout_seconds"`
 }
 
 // Load reads config files, applies environment overrides, validates the
 // result, and returns the resolved configuration.
 func Load(opts LoadOptions) (Config, error) {
 	cfg := Config{
-		SchemaVersion: SchemaVersion,
-		BaseURL:       DefaultBaseURL,
-		Lang:          DefaultLang,
+		SchemaVersion:         SchemaVersion,
+		BaseURL:               DefaultBaseURL,
+		Lang:                  DefaultLang,
+		CommandTimeoutSeconds: DefaultCommandTimeoutSeconds,
 	}
 
 	if opts.ConfigPath != "" {
@@ -169,6 +176,12 @@ func loadFile(path string, cfg *Config, required bool) error {
 	if fc.Port != 0 {
 		cfg.Port = fc.Port
 	}
+	if md.IsDefined("command_timeout_seconds") {
+		if fc.CommandTimeoutSeconds < 1 || fc.CommandTimeoutSeconds > MaxCommandTimeoutSeconds {
+			return fmt.Errorf("config file %s: command_timeout_seconds must be between 1 and %d", path, MaxCommandTimeoutSeconds)
+		}
+		cfg.CommandTimeoutSeconds = fc.CommandTimeoutSeconds
+	}
 	return nil
 }
 
@@ -231,6 +244,12 @@ func (c *Config) Validate() error {
 	if c.Port < 0 || c.Port > 65535 {
 		return fmt.Errorf("port %d is out of range (0-65535)", c.Port)
 	}
+	if c.CommandTimeoutSeconds == 0 {
+		c.CommandTimeoutSeconds = DefaultCommandTimeoutSeconds
+	}
+	if c.CommandTimeoutSeconds < 1 || c.CommandTimeoutSeconds > MaxCommandTimeoutSeconds {
+		return fmt.Errorf("command_timeout_seconds %d is out of range (1-%d)", c.CommandTimeoutSeconds, MaxCommandTimeoutSeconds)
+	}
 	return nil
 }
 
@@ -240,8 +259,8 @@ func (c Config) String() string {
 	if c.APIKey != "" {
 		key = "<redacted>"
 	}
-	return fmt.Sprintf("Config{SchemaVersion:%d BaseURL:%q Model:%q Lang:%q Port:%d APIKey:%s}",
-		c.SchemaVersion, c.BaseURL, c.Model, c.Lang, c.Port, key)
+	return fmt.Sprintf("Config{SchemaVersion:%d BaseURL:%q Model:%q Lang:%q Port:%d CommandTimeoutSeconds:%d APIKey:%s}",
+		c.SchemaVersion, c.BaseURL, c.Model, c.Lang, c.Port, c.CommandTimeoutSeconds, key)
 }
 
 // GoString keeps %#v from printing the API key.

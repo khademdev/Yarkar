@@ -46,7 +46,10 @@ schema_version = 1
 base_url = "https://api.openai.com/v1"
 model = "gpt-4o-mini"
 lang = "fa"   # fa یا en
+command_timeout_seconds = 60   # بین ۱ تا ۶۰۰؛ پیش‌فرض ۶۰
 ```
+
+`command_timeout_seconds` بیشترین مدت اجرای یک فراخوانی `run_command` را تعیین می‌کند. مدل می‌تواند مدت کوتاه‌تری درخواست کند، ولی هرگز بیشتر از این مقدار.
 
 کلید API فقط از `YARKAR_API_KEY` خوانده می‌شود؛ فایل تنظیماتی که `api_key` داشته باشد رد می‌شود.
 

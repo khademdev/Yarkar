@@ -50,12 +50,16 @@ func (s stubTool) Execute(context.Context, json.RawMessage, ToolEnv) (Result, er
 func TestRegistry(t *testing.T) {
 	r := NewDefaultRegistry()
 	names := r.Names()
-	want := []string{"edit_file", "list_dir", "read_file", "write_file"}
+	want := []string{"edit_file", "list_dir", "read_file", "run_command", "write_file"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("Names() = %v, want %v", names, want)
 	}
-	if len(r.List()) != 4 {
-		t.Errorf("List() = %d tools, want 4", len(r.List()))
+	if len(r.List()) != 5 {
+		t.Errorf("List() = %d tools, want 5", len(r.List()))
+	}
+	rc, ok := r.Get("run_command")
+	if !ok || rc.Permission() != PermExecute {
+		t.Errorf("Get(run_command) = %v, %v", rc, ok)
 	}
 	rf, ok := r.Get("read_file")
 	if !ok || rf.Permission() != PermRead {
@@ -76,13 +80,13 @@ func TestRegistry(t *testing.T) {
 	r.Register(stubTool{name: "custom", perm: PermExecute})
 	r.Register(nil)
 	r.Register(stubTool{name: ""})
-	if len(r.Names()) != 5 {
-		t.Errorf("Names() after register = %v, want 5 tools", r.Names())
+	if len(r.Names()) != 6 {
+		t.Errorf("Names() after register = %v, want 6 tools", r.Names())
 	}
 	// Registering the same name replaces it in place.
 	r.Register(stubTool{name: "custom", perm: PermDangerous})
-	if got := len(r.Names()); got != 5 {
-		t.Errorf("Names() after replace = %d tools, want 5", got)
+	if got := len(r.Names()); got != 6 {
+		t.Errorf("Names() after replace = %d tools, want 6", got)
 	}
 	if tl, _ := r.Get("custom"); tl.Permission() != PermDangerous {
 		t.Errorf("custom permission = %q, want dangerous", tl.Permission())

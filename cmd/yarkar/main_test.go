@@ -655,8 +655,8 @@ func TestOneShotStreamsTextAndNormalizesInput(t *testing.T) {
 		t.Errorf("user content = %q, want normalized digits", got)
 	}
 	tools, _ := req["tools"].([]any)
-	if len(tools) != 4 {
-		t.Errorf("tools = %d, want 4", len(tools))
+	if len(tools) != 5 {
+		t.Errorf("tools = %d, want 5", len(tools))
 	}
 }
 
