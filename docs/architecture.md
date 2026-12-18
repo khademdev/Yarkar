@@ -58,8 +58,8 @@ Entry modes:
   running until interrupted.
 - `yarkar --no-open` starts the server only and prints its URL.
 - `yarkar "<instruction>"` runs one-shot in the terminal.
-- Flags for project root and config path are planned; the exact names are
-  decided in M1.
+- Flags: `--config <path>`, `--project <dir>`, `--lang fa|en`, `--no-open`,
+  `--port <n>`, `--version`, `-h`/`--help`.
 
 ## 3. Package layout
 
@@ -146,13 +146,13 @@ v1 tools:
 |---|---|---|
 | `read_file` | read | line ranges, respects `.gitignore`, refuses binary files, truncates large output |
 | `edit_file` | write | exact string replacement that must match exactly once; returns a unified diff; fails loudly on ambiguity |
-| `write_file` | write | new files only; refuses to overwrite without explicit permission (M4) |
+| `write_file` | write | new files only; fails if the path exists (use `edit_file`); returns a unified diff |
 | `list_dir` | read | shallow; skips `.git`, `node_modules`, and other heavy directories |
-| `run_command` | execute | timeout (default 60 s, configurable), output cap, project-root working directory, process-group kill (M4) |
-| `search` | read | uses `ripgrep` when installed, otherwise a built-in Go fallback that respects `.gitignore` (M4) |
+| `run_command` | execute | timeout (default 60 s, configurable), output cap, project-root working directory, process-group kill |
+| `search` | read | uses `ripgrep` when installed, otherwise a built-in Go fallback that respects `.gitignore` |
 
-M1 ships `read_file`, `edit_file`, and `list_dir`. M4 ships `write_file`,
-`run_command`, and `search`.
+M1 shipped `read_file`, `edit_file`, and `list_dir`. M4 shipped `write_file`,
+`run_command`, and `search`. All six tools are in the default registry.
 
 ## 6. Permissions and safety
 
@@ -195,9 +195,9 @@ Design rules:
   asks again. Grants are never stored for the dangerous class, are not shared
   between sessions, and are cleared when the server shuts down.
 - **Process kill**: on timeout or cancel, kill the whole process group. Linux
-  and macOS use a process group; Windows uses a Job Object through
-  `golang.org/x/sys/windows` or stdlib `syscall` code isolated in a
-  platform-specific file. The exact mechanism is chosen and tested in M4.
+  and macOS use a process group (`Setpgid` and a kill of `-pid`, in
+  `internal/tools/proc_unix.go`); Windows assigns the process to a Job Object
+  and terminates the job through stdlib `syscall` (`internal/tools/proc_windows.go`).
 - **Prompt injection**: the system prompt tells the model that file contents,
   command output, and fetched text are data. The permission layer does not rely
   on the model obeying this; it checks every action itself.
@@ -332,8 +332,9 @@ This gives two approved dependencies, well under the limit of five.
   by recommending the web UI and not hacking shaping in v1.
 - **Bidi in streaming markdown**: partial markdown can flip punctuation
   direction. Needs careful isolation and incremental rendering rules in M3.
-- **Windows process control**: process groups behave differently. Needs a
-  Job Object path and real Windows tests in M5.
+- **Windows process control**: process groups behave differently. M4 added a
+  Job Object path in `internal/tools/proc_windows.go`, exercised by local
+  Windows tests and CI cross-compile.
 - **Prompt injection**: cannot be solved by prompt wording alone. The
   permission layer and path checks are the real boundary.
 - **Approximate token counting**: can be off for Persian and code, so the 70%

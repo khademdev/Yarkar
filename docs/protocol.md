@@ -1,9 +1,9 @@
 # Yarkar Protocol v1 (Draft)
 
-Status: **draft for review** (Step 0). No implementation exists yet. This
-document is the contract between the Yarkar core and every client (embedded web
-UI, CLI, future native clients). If this document and the code disagree, the
-document is right until an explicit protocol change lands.
+Status: **implemented** for M1-M4. This document is the contract between the
+Yarkar core and every client (embedded web UI, CLI, future native clients). If
+this document and the code disagree, the document is right until an explicit
+protocol change lands.
 
 ## 1. Overview
 
@@ -352,8 +352,8 @@ Details:
   - `output` is a string, capped at about 2000 tokens, already truncated by the
     tool layer.
   - `truncated` is `true` when the output was cut.
-  - `diff` is present only for `edit_file` (and `write_file` in M4) and contains
-    a unified diff as a string; otherwise `null`.
+  - `diff` is present only for `edit_file` and `write_file` and contains a
+    unified diff as a string; otherwise `null`.
 - `approval.requested.preview` is either
   `{ "kind": "diff", "text": "<unified diff>" }` or
   `{ "kind": "command", "text": "<exact shell command>" }` or
