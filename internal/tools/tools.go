@@ -1,5 +1,6 @@
-// Package tools defines the Tool interface, a dynamic registry, and the file
-// tools shipped in M1: read_file, edit_file, and list_dir.
+// Package tools defines the Tool interface, a dynamic registry, and the
+// built-in tools: read_file, edit_file, write_file, list_dir, run_command,
+// and search.
 package tools
 
 import (
@@ -98,7 +99,7 @@ func NewRegistry(ts ...Tool) *Registry {
 
 // NewDefaultRegistry returns the built-in tool set.
 func NewDefaultRegistry() *Registry {
-	return NewRegistry(NewReadFile(), NewEditFile(), NewWriteFile(), NewListDir(), NewRunCommand())
+	return NewRegistry(NewReadFile(), NewEditFile(), NewWriteFile(), NewListDir(), NewRunCommand(), NewSearch())
 }
 
 // Register adds or replaces a tool by name.
