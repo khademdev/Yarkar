@@ -4,19 +4,42 @@ Yarkar is an open-source, Persian-first AI coding agent written in Go.
 
 ## Status
 
-M1 (Core), M2 (Server + protocol), and M3 (Web UI) are implemented:
-configuration, an OpenAI-compatible streaming provider, the agent loop, the
-`read_file`, `edit_file`, and `list_dir` tools with approval for writes,
-Persian input normalization, fa/en message catalogs, the one-shot CLI
+M1 (Core), M2 (Server + protocol), M3 (Web UI), and M4 (Execution + safety)
+are implemented: configuration, an OpenAI-compatible streaming provider, the
+agent loop, the `read_file`, `edit_file`, `write_file`, `list_dir`,
+`run_command`, and `search` tools, approval for writes and commands,
+dangerous-command rules with reasons, session-scoped approvals, Persian input
+normalization, fa/en message catalogs, the one-shot CLI
 (`yarkar "<instruction>"`), the local HTTP/SSE server on `127.0.0.1` with a
 per-run token, sessions stored under `~/.yarkar/sessions`, runs, approvals,
 and cancel, and the embedded web UI in `web/` (vanilla HTML/CSS/JS, no build
 step, no CDN). The UI is RTL Persian with session list and history, live SSE
 chat streaming, safe DOM-only markdown rendering with bidi isolation for
-inline English and LTR code blocks, inline tool approval cards with diff
-previews, cancel, and localized Persian errors. See
+inline English and LTR code blocks, inline tool approval cards with diff and
+command previews, "allow for this session", a danger warning for dangerous
+calls, cancel, and localized Persian errors. See
 [docs/architecture.md](docs/architecture.md) and
 [docs/protocol.md](docs/protocol.md).
+
+### Tools and permissions
+
+| Tool | Permission | Notes |
+|---|---|---|
+| `read_file` | read | Line ranges, binary detection, output cap. |
+| `list_dir` | read | Shallow listing; skips `.git`, `node_modules`, and other heavy directories. |
+| `edit_file` | write | Exact-match edit; returns a unified diff. |
+| `write_file` | write | Creates a new file only; returns a unified diff. |
+| `run_command` | execute | Runs in the project root with `command_timeout_seconds`; output cap; kills the whole process group on timeout or cancel. |
+| `search` | read | Uses `ripgrep` when installed; otherwise a built-in fallback that respects `.gitignore`. |
+
+Read tools run without approval inside the project root. `write`, `execute`,
+and `dangerous` calls ask the user first. A call that matches a dangerous rule
+(for example `rm -rf` or a write outside the project root) is shown as
+`dangerous` with the rule reason and can only be allowed once. For safe
+`write` and `execute` calls, "allow for this session" grants that tool and its
+normalized target (resolved relative path, or normalized command) for the rest
+of the session in memory; a different target asks again. Grants are never
+persisted and are cleared on shutdown.
 
 ## Quick start
 
@@ -38,7 +61,7 @@ export YARKAR_BASE_URL="https://api.openai.com/v1"   # optional; this is the def
 
 For local servers, set `YARKAR_BASE_URL` to the server URL (for example
 `http://127.0.0.1:11434/v1` for Ollama) and `YARKAR_API_KEY` to any non-empty
-value. `yarkar "..."` asks `[y/N]` before any file is edited.
+value. `yarkar "..."` asks `[y/N]` before any file is edited or command is run.
 
 Server mode:
 
