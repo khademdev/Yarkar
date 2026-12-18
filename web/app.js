@@ -864,6 +864,17 @@
     return scope === 'session' ? 'برای این گفتگو' : 'یک‌بار';
   }
 
+  function isDangerousApproval(approval) {
+    return !!approval && approval.permission_class === 'dangerous';
+  }
+
+  function allowsSessionScope(approval) {
+    if (!approval || isDangerousApproval(approval)) {
+      return false;
+    }
+    return approval.permission_class === 'write' || approval.permission_class === 'execute';
+  }
+
   function updateApprovalElement(msg) {
     var a = msg.approval;
     if (!msg.element || !a) {
@@ -876,6 +887,9 @@
     msg.actionsEl.hidden = !pending;
     msg.allowBtn.disabled = !pending || !!a.submitting;
     msg.denyBtn.disabled = !pending || !!a.submitting;
+    if (msg.sessionBtn) {
+      msg.sessionBtn.disabled = !pending || !!a.submitting || !!a.sessionForbidden;
+    }
     var text = '';
     if (a.status === 'resolved') {
       if (a.decision === 'allow') {
@@ -889,9 +903,12 @@
       text = a.errorText || 'این درخواست تأیید دیگر معتبر نیست.';
     } else if (a.submitting) {
       text = 'در حال ثبت پاسخ…';
+    } else if (a.submitError) {
+      text = a.submitError;
     }
     msg.resultEl.textContent = text;
     msg.resultEl.hidden = !text;
+    msg.resultEl.classList.toggle('approval-error', !!(a.submitError || a.status === 'expired'));
   }
 
   function buildApprovalMessage(approval) {
@@ -909,6 +926,13 @@
     head.appendChild(tool);
     head.appendChild(el('span', 'approval-permission ' + permissionClass(approval.permission_class), permissionText(approval.permission_class)));
     article.appendChild(head);
+
+    if (isDangerousApproval(approval)) {
+      var danger = el('p', 'approval-danger', 'هشدار: این عملیات خطرناک است. فقط می‌توان یک‌بار اجازه داد و «اجازه برای این گفتگو» برای آن ممکن نیست.');
+      danger.setAttribute('role', 'note');
+      article.appendChild(danger);
+      article.classList.add('approval-danger-card');
+    }
 
     if (approval.summary) {
       var summary = el('p', 'approval-summary', approval.summary);
@@ -943,6 +967,14 @@
     var actions = el('div', 'approval-actions');
     var allowBtn = el('button', 'button primary', 'اجازه (یک‌بار)');
     allowBtn.type = 'button';
+    var sessionBtn = null;
+    if (allowsSessionScope(approval)) {
+      sessionBtn = el('button', 'button allow-session', 'اجازه برای این گفتگو');
+      sessionBtn.type = 'button';
+      sessionBtn.addEventListener('click', function () {
+        answerApproval(msg, 'allow', 'session');
+      });
+    }
     var denyBtn = el('button', 'button danger', 'رد کردن');
     denyBtn.type = 'button';
     allowBtn.addEventListener('click', function () {
@@ -952,6 +984,9 @@
       answerApproval(msg, 'deny', 'once');
     });
     actions.appendChild(allowBtn);
+    if (sessionBtn) {
+      actions.appendChild(sessionBtn);
+    }
     actions.appendChild(denyBtn);
     article.appendChild(actions);
 
@@ -962,6 +997,7 @@
     msg.element = article;
     msg.actionsEl = actions;
     msg.allowBtn = allowBtn;
+    msg.sessionBtn = sessionBtn;
     msg.denyBtn = denyBtn;
     msg.resultEl = result;
     updateApprovalElement(msg);
@@ -974,11 +1010,15 @@
     if (!a || a.status !== 'pending' || a.submitting) {
       return;
     }
+    if (scope === 'session' && !allowsSessionScope(a)) {
+      scope = 'once';
+    }
     var sessionID = state.currentId;
     if (!sessionID || !sessionById(sessionID)) {
       return;
     }
     a.submitting = true;
+    a.submitError = '';
     updateApprovalElement(msg);
     try {
       var resp = await api('/v1/sessions/' + encodeURIComponent(sessionID) + '/approvals/' + encodeURIComponent(a.approval_id), {
@@ -999,6 +1039,9 @@
       if (err && (err.code === 'approval_not_found' || err.code === 'approval_expired')) {
         a.status = 'expired';
         a.errorText = localizedError(err);
+      } else if (err && err.code === 'session_scope_forbidden') {
+        a.sessionForbidden = true;
+        a.submitError = localizedError(err);
       }
       showError(localizedError(err));
       updateApprovalElement(msg);
