@@ -586,6 +586,22 @@ body {
   overflow-wrap: anywhere;
 }
 
+.approval-danger {
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--error-border);
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.msg-approval.approval-danger-card {
+  border-color: var(--error-border);
+  background: color-mix(in srgb, var(--error-bg) 45%, var(--panel));
+}
+
 .approval-preview {
   margin-bottom: 8px;
 }
@@ -636,6 +652,10 @@ body {
 .approval-result {
   font-size: 13px;
   margin-top: 4px;
+}
+
+.approval-result.approval-error {
+  color: var(--error-text);
 }
 
 .tool-diff {

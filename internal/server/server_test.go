@@ -464,7 +464,7 @@ func TestEmbeddedWebAssetsAndRouting(t *testing.T) {
 		want []string
 	}{
 		{"/", "text/html", []string{`lang="fa"`, `dir="rtl"`, `id="session-list"`, `id="new-session"`, `id="message-input"`, `id="send-button"`, `id="cancel-button"`, `id="messages"`, `id="run-status"`, `src="/app.js"`, `href="/style.css"`}},
-		{"/app.js", "text/javascript", []string{"/v1/sessions", "fetch(", "textContent", "session-list", "EventSource", "message.delta", "renderMarkdownInto", "createElement('bdi')", "bdi.dir", "approval.requested", "approval.resolved", "renderDiffInto", "approval_expired", "cancelRun"}},
+		{"/app.js", "text/javascript", []string{"/v1/sessions", "fetch(", "textContent", "session-list", "EventSource", "message.delta", "renderMarkdownInto", "createElement('bdi')", "bdi.dir", "approval.requested", "approval.resolved", "renderDiffInto", "approval_expired", "cancelRun", "allow-session", "approval-danger", "sessionForbidden", "session_scope_forbidden"}},
 		{"/style.css", "text/css", []string{"grid-template-columns", "--accent", "system-ui"}},
 		{"/favicon.ico", "image/x-icon", nil},
 	}
