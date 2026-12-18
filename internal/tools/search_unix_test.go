@@ -21,7 +21,7 @@ func writeFakeRG(t *testing.T, script string) string {
 
 func TestSearchRipgrepInjectedRunner(t *testing.T) {
 	root := t.TempDir()
-	okBin := writeFakeRG(t, "echo './a.go:1: hello from fake'\necho 'sub/b.go:3: second hit'\nexit 0\n")
+	okBin := writeFakeRG(t, "echo './a.go:1:hello from fake'\necho 'sub/b.go:3:second hit'\nexit 0\n")
 	res, used, err := searchRipgrep(context.Background(), okBin, searchArgs{Query: "hello", MaxResults: 10}, root, "")
 	if err != nil || !used {
 		t.Fatalf("used=%v err=%v, want used", used, err)
