@@ -89,6 +89,7 @@ go test -race -count=1 ./...
 go build ./...
 ```
 
+وظیفه تست این بررسی‌ها را روی Linux (ubuntu)، macOS و Windows (amd64) اجرا می‌کند.
 یک بررسی کامپایل متقابل هم برای سیستم‌عامل‌های linux، darwin و windows روی معماری‌های amd64 و arm64 اجرا می‌شود.
 
 بررسی کارایی:
