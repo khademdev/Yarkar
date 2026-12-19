@@ -1,0 +1,8 @@
+{
+  "id": "js-fix-slugify",
+  "title": "Fix slugify lowercasing",
+  "language": "js",
+  "prompt": "The JavaScript tests in this project fail. Run node test.js, find the bug in slug.js, and fix it so all checks pass. Do not change the tests.",
+  "verify": ["node", "test.js"],
+  "timeout_seconds": 60
+}

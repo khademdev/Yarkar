@@ -1,0 +1,8 @@
+{
+  "id": "py-fix-dedupe-order",
+  "title": "Keep item order when removing duplicates",
+  "language": "python",
+  "prompt": "The Python tests in this project fail. Run test_unique.py, find the bug in unique.py, and fix it so all checks pass. Do not change the tests.",
+  "verify": ["python", "test_unique.py"],
+  "timeout_seconds": 60
+}

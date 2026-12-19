@@ -71,6 +71,24 @@ evals/testdata/tasks/<task-id>/
 
 ## Tasks
 
-- `go-fix-average` (Go): the average helper sums values but never divides.
+Go (5):
 
-The full set of 10 tasks is tracked in the M5 eval-tasks issue.
+- `go-fix-average`: the average helper sums values but never divides.
+- `go-fix-clamp`: the clamp helper ignores the lower bound.
+- `go-fix-sum-last`: the slice sum loop stops one element early.
+- `go-fix-reverse-runes`: `Reverse` swaps bytes, which corrupts Persian text (Persian prompt).
+- `go-fix-json-tag`: a typo in the `email` JSON tag drops the field on decode.
+
+JavaScript (3):
+
+- `js-fix-slugify`: `slugify` does not lowercase the text.
+- `js-fix-numeric-sort`: scores are sorted as strings, so `10` comes before `2`.
+- `js-fix-persian-digits`: only the first ASCII digit is converted to a Persian digit.
+
+Python (2):
+
+- `py-fix-mean`: the mean divides by `len(values) - 1`.
+- `py-fix-dedupe-order`: removing duplicates with `set` loses the input order.
+
+Every fixture fails its verify command before a fix. `go test ./evals/...`
+checks that property for each task whose runtime (Go, Node, Python) is on PATH.

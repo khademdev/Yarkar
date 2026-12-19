@@ -1,0 +1,8 @@
+{
+  "id": "go-fix-reverse-runes",
+  "title": "Fix reverse for Persian text",
+  "language": "go",
+  "prompt": "تست‌های این پروژهٔ Go شکست می‌خورند. باگ تابع Reverse را پیدا و اصلاح کن تا همهٔ تست‌ها پاس شوند. تست‌ها را تغییر نده.",
+  "verify": ["go", "test", "./..."],
+  "timeout_seconds": 120
+}

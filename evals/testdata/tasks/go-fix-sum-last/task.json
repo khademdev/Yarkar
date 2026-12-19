@@ -1,0 +1,8 @@
+{
+  "id": "go-fix-sum-last",
+  "title": "Fix slice sum off-by-one",
+  "language": "go",
+  "prompt": "The Go tests in this project fail. Find the bug and fix it so all tests pass. Do not change the tests.",
+  "verify": ["go", "test", "./..."],
+  "timeout_seconds": 120
+}
