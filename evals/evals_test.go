@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/khademdev/yarkar/internal/provider"
 )
@@ -329,5 +331,82 @@ func TestReportWriters(t *testing.T) {
 	}
 	if decoded.Model != "mock-model" || decoded.PassRate != 0.5 || len(decoded.Tasks) != 2 || decoded.Tasks[1].Error == "" {
 		t.Errorf("decoded report = %+v", decoded)
+	}
+}
+
+func TestEmbeddedTaskSet(t *testing.T) {
+	tasks, err := DefaultTasks()
+	if err != nil {
+		t.Fatalf("DefaultTasks: %v", err)
+	}
+	if len(tasks) != 10 {
+		t.Fatalf("task count = %d, want 10", len(tasks))
+	}
+	wantLang := map[string]int{"go": 5, "js": 3, "python": 2}
+	gotLang := make(map[string]int)
+	seen := make(map[string]bool)
+	persianPrompt := false
+	for _, task := range tasks {
+		if seen[task.ID] {
+			t.Errorf("duplicate task id %q", task.ID)
+		}
+		seen[task.ID] = true
+		gotLang[task.Language]++
+		if strings.TrimSpace(task.Title) == "" || strings.TrimSpace(task.Prompt) == "" || len(task.Verify) == 0 {
+			t.Errorf("task %q is missing fields", task.ID)
+		}
+		for _, r := range task.Prompt {
+			if r >= 0x0600 && r <= 0x06FF {
+				persianPrompt = true
+				break
+			}
+		}
+		files := 0
+		if err := fs.WalkDir(task.fsys, "repo", func(_ string, _ fs.DirEntry, err error) error {
+			if err == nil {
+				files++
+			}
+			return err
+		}); err != nil || files < 2 {
+			t.Errorf("task %q fixture files = %d, err=%v", task.ID, files, err)
+		}
+	}
+	for lang, want := range wantLang {
+		if gotLang[lang] != want {
+			t.Errorf("language %q count = %d, want %d", lang, gotLang[lang], want)
+		}
+	}
+	if len(gotLang) != len(wantLang) {
+		t.Errorf("unexpected languages: %v", gotLang)
+	}
+	if !persianPrompt {
+		t.Error("expected at least one task with a Persian prompt")
+	}
+}
+
+func TestTasksFailBeforeFix(t *testing.T) {
+	tasks, err := DefaultTasks()
+	if err != nil {
+		t.Fatalf("DefaultTasks: %v", err)
+	}
+	for _, task := range tasks {
+		t.Run(task.ID, func(t *testing.T) {
+			if _, err := resolveExecutable(task.Verify[0]); err != nil {
+				if task.Language == "go" {
+					t.Fatalf("go runtime required: %v", err)
+				}
+				t.Skipf("runtime not available: %v", err)
+			}
+			dir := t.TempDir()
+			if err := copyFixture(task.fsys, "repo", dir); err != nil {
+				t.Fatalf("copyFixture: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			out, err := runVerify(ctx, task, dir)
+			if err == nil {
+				t.Errorf("task passed before any fix; fixture must fail initially\n%s", out)
+			}
+		})
 	}
 }

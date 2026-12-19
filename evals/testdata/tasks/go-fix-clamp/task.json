@@ -1,0 +1,8 @@
+{
+  "id": "go-fix-clamp",
+  "title": "Fix the clamp lower bound",
+  "language": "go",
+  "prompt": "The Go tests in this project fail. Find the bug and fix it so all tests pass. Do not change the tests.",
+  "verify": ["go", "test", "./..."],
+  "timeout_seconds": 120
+}

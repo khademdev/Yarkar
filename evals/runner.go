@@ -170,15 +170,8 @@ func RunTask(ctx context.Context, task Task, opts Options) (res TaskResult) {
 		return res
 	}
 
-	exe, err := resolveExecutable(task.Verify[0])
-	if err != nil {
-		res.Error = fmt.Sprintf("verify command %q: %v", task.Verify[0], err)
-		return res
-	}
-	cmd := exec.CommandContext(runCtx, exe, task.Verify[1:]...)
-	cmd.Dir = workDir
-	out, verifyErr := cmd.CombinedOutput()
-	res.VerifyOutput = truncateText(string(out), maxVerifyOutput)
+	out, verifyErr := runVerify(runCtx, task, workDir)
+	res.VerifyOutput = truncateText(out, maxVerifyOutput)
 	if verifyErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			res.Error = fmt.Sprintf("verify timed out after %s", timeout)
@@ -236,6 +229,19 @@ func truncateText(s string, max int) string {
 		cut--
 	}
 	return s[:cut] + "\n[truncated]"
+}
+
+// runVerify runs the task's verify command in workDir and returns its
+// combined output.
+func runVerify(ctx context.Context, task Task, workDir string) (string, error) {
+	exe, err := resolveExecutable(task.Verify[0])
+	if err != nil {
+		return "", fmt.Errorf("verify command %q: %w", task.Verify[0], err)
+	}
+	cmd := exec.CommandContext(ctx, exe, task.Verify[1:]...)
+	cmd.Dir = workDir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // resolveExecutable finds a verify command, trying python3/python as
