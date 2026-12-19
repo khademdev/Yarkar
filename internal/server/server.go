@@ -53,6 +53,9 @@ type Options struct {
 	MaxSteps     int
 	// CommandTimeout bounds one run_command call. Zero uses the tool default.
 	CommandTimeout time.Duration
+	// ContextWindow is the model context window in tokens. Zero uses the
+	// agent default.
+	ContextWindow int
 }
 
 // Server is one running (or ready to run) Yarkar local server.
@@ -73,6 +76,7 @@ type Server struct {
 	systemPrompt   string
 	maxSteps       int
 	commandTimeout time.Duration
+	contextWindow  int
 	runsMu         sync.Mutex
 	runs           map[string]*activeRun
 	runWG          sync.WaitGroup
@@ -162,6 +166,7 @@ func New(opts Options) (*Server, error) {
 		systemPrompt:   systemPrompt,
 		maxSteps:       opts.MaxSteps,
 		commandTimeout: opts.CommandTimeout,
+		contextWindow:  opts.ContextWindow,
 		runs:           make(map[string]*activeRun),
 		approvals:      make(map[string]*pendingApproval),
 		grants:         permission.NewAllowStore(),

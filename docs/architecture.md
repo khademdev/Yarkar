@@ -207,11 +207,15 @@ Design rules:
 ## 7. Context and cost management
 
 - Token counts are approximate (character and word heuristics tuned for Persian
-  and English). No heavy tokenizer is bundled.
+  and English). No heavy tokenizer is bundled. The model window is set with
+  `context_window_tokens` (default 128000).
 - The system prompt and tool schemas stay at the start of the request and do
   not change between turns, so provider prompt caching can work.
 - When the context passes about 70% of the model window, older turns are
-  summarized. The system prompt, tool schemas, and recent turns stay intact.
+  summarized into one summary message. The system prompt, tool schemas, and
+  recent turns stay intact, and a tool call is never split from its results.
+  If the provider still rejects a request as too large, older turns are
+  summarized and the request is retried once.
 - Diffs and line-range reads are preferred over whole files.
 - Usage (tokens and optional rough cost) is reported to clients through a
   `usage` event and shown as a small indicator in the UI.
@@ -228,7 +232,9 @@ Design rules:
   environment variables (`YARKAR_BASE_URL`, `YARKAR_API_KEY`, `YARKAR_MODEL`,
   `YARKAR_LANG`, `YARKAR_PORT`). The optional `command_timeout_seconds` field
   (1-600, default 60) bounds one `run_command` call; a per-call
-  `timeout_seconds` can shorten it but not exceed it. API keys come only from environment variables;
+  `timeout_seconds` can shorten it but not exceed it. The optional
+  `context_window_tokens` field (1000-10000000, default 128000) sets the model
+  context window used for summarization. API keys come only from environment variables;
   a config file that defines `api_key` is rejected. Keys are never printed,
   logged, or returned by the protocol. `GET /v1/health` and any error message
   never include secret values.

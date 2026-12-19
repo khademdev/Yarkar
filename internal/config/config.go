@@ -34,6 +34,11 @@ const (
 	DefaultCommandTimeoutSeconds = 60
 	// MaxCommandTimeoutSeconds is the largest allowed run_command timeout.
 	MaxCommandTimeoutSeconds = 600
+	// DefaultContextWindowTokens is the default model context window in tokens.
+	DefaultContextWindowTokens = 128000
+	// MinContextWindowTokens and MaxContextWindowTokens bound context_window_tokens.
+	MinContextWindowTokens = 1000
+	MaxContextWindowTokens = 10000000
 )
 
 // Environment variable names. They override config files.
@@ -53,6 +58,7 @@ type Config struct {
 	Lang                  string `toml:"lang"`
 	Port                  int    `toml:"port"`
 	CommandTimeoutSeconds int    `toml:"command_timeout_seconds"`
+	ContextWindowTokens   int    `toml:"context_window_tokens"`
 	APIKey                string `toml:"-"`
 }
 
@@ -78,6 +84,7 @@ type fileConfig struct {
 	Lang                  string `toml:"lang"`
 	Port                  int    `toml:"port"`
 	CommandTimeoutSeconds int    `toml:"command_timeout_seconds"`
+	ContextWindowTokens   int    `toml:"context_window_tokens"`
 }
 
 // Load reads config files, applies environment overrides, validates the
@@ -88,6 +95,7 @@ func Load(opts LoadOptions) (Config, error) {
 		BaseURL:               DefaultBaseURL,
 		Lang:                  DefaultLang,
 		CommandTimeoutSeconds: DefaultCommandTimeoutSeconds,
+		ContextWindowTokens:   DefaultContextWindowTokens,
 	}
 
 	if opts.ConfigPath != "" {
@@ -182,6 +190,12 @@ func loadFile(path string, cfg *Config, required bool) error {
 		}
 		cfg.CommandTimeoutSeconds = fc.CommandTimeoutSeconds
 	}
+	if md.IsDefined("context_window_tokens") {
+		if fc.ContextWindowTokens < MinContextWindowTokens || fc.ContextWindowTokens > MaxContextWindowTokens {
+			return fmt.Errorf("config file %s: context_window_tokens must be between %d and %d", path, MinContextWindowTokens, MaxContextWindowTokens)
+		}
+		cfg.ContextWindowTokens = fc.ContextWindowTokens
+	}
 	return nil
 }
 
@@ -250,6 +264,12 @@ func (c *Config) Validate() error {
 	if c.CommandTimeoutSeconds < 1 || c.CommandTimeoutSeconds > MaxCommandTimeoutSeconds {
 		return fmt.Errorf("command_timeout_seconds %d is out of range (1-%d)", c.CommandTimeoutSeconds, MaxCommandTimeoutSeconds)
 	}
+	if c.ContextWindowTokens == 0 {
+		c.ContextWindowTokens = DefaultContextWindowTokens
+	}
+	if c.ContextWindowTokens < MinContextWindowTokens || c.ContextWindowTokens > MaxContextWindowTokens {
+		return fmt.Errorf("context_window_tokens %d is out of range (%d-%d)", c.ContextWindowTokens, MinContextWindowTokens, MaxContextWindowTokens)
+	}
 	return nil
 }
 
@@ -259,8 +279,8 @@ func (c Config) String() string {
 	if c.APIKey != "" {
 		key = "<redacted>"
 	}
-	return fmt.Sprintf("Config{SchemaVersion:%d BaseURL:%q Model:%q Lang:%q Port:%d CommandTimeoutSeconds:%d APIKey:%s}",
-		c.SchemaVersion, c.BaseURL, c.Model, c.Lang, c.Port, c.CommandTimeoutSeconds, key)
+	return fmt.Sprintf("Config{SchemaVersion:%d BaseURL:%q Model:%q Lang:%q Port:%d CommandTimeoutSeconds:%d ContextWindowTokens:%d APIKey:%s}",
+		c.SchemaVersion, c.BaseURL, c.Model, c.Lang, c.Port, c.CommandTimeoutSeconds, c.ContextWindowTokens, key)
 }
 
 // GoString keeps %#v from printing the API key.
