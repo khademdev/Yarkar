@@ -275,8 +275,8 @@ future clients must be implementable from it alone.
 
 ## 11. Cross-platform plan
 
-- Linux, macOS, and Windows on amd64 and arm64, checked by CI cross-compile on
-  every PR.
+- Linux, macOS, and Windows on amd64 run the full race-enabled test suite in
+  CI on every PR; amd64 and arm64 are also checked by CI cross-compile.
 - `filepath` for all path handling, including Windows drive letters and
   case-insensitivity assumptions kept conservative.
 - Original line endings (LF or CRLF) are detected per file and preserved on
@@ -339,8 +339,8 @@ This gives two approved dependencies, well under the limit of five.
 - **Bidi in streaming markdown**: partial markdown can flip punctuation
   direction. Needs careful isolation and incremental rendering rules in M3.
 - **Windows process control**: process groups behave differently. M4 added a
-  Job Object path in `internal/tools/proc_windows.go`, exercised by local
-  Windows tests and CI cross-compile.
+  Job Object path in `internal/tools/proc_windows.go`; CI runs the Windows
+  tests on windows-latest, and macOS tests cover the Unix process-group path.
 - **Prompt injection**: cannot be solved by prompt wording alone. The
   permission layer and path checks are the real boundary.
 - **Approximate token counting**: can be off for Persian and code, so the 70%

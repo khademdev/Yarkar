@@ -171,6 +171,10 @@ func TestClassifyPath(t *testing.T) {
 		{"/etc/passwd", Dangerous},
 		{"/usr/local/bin/tool", Dangerous},
 		{"/bin/sh", Dangerous},
+		{"/var", Dangerous},
+		{"/var/log/system.log", Dangerous},
+		{"/var/db/state", Dangerous},
+		{"/var/tmp/x.txt", Dangerous},
 		{`C:\Windows\System32\cmd.exe`, Dangerous},
 		{"c:/windows/system32", Dangerous},
 		{`C:\Program Files\App\app.exe`, Dangerous},
@@ -187,6 +191,31 @@ func TestClassifyPath(t *testing.T) {
 		}
 		if tc.want == Safe && reason != "" {
 			t.Errorf("ClassifyPath(%q) safe with reason %q", tc.path, reason)
+		}
+	}
+}
+
+func TestClassifyPathVarFolders(t *testing.T) {
+	r, err := Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	// macOS keeps per-user temp directories under /var/folders. A project
+	// rooted there must be safe, while /var system locations stay dangerous.
+	const root = "/var/folders/td/abc123/T/yarkar-test"
+	cases := []struct {
+		path string
+		want Class
+	}{
+		{root + "/main.go", Safe},
+		{root + "/sub/a.txt", Safe},
+		{"/var/folders/td/abc123/T/other.txt", Dangerous},
+		{"/var/log/system.log", Dangerous},
+	}
+	for _, tc := range cases {
+		got, reason := r.ClassifyPath(tc.path, root)
+		if got != tc.want {
+			t.Errorf("ClassifyPath(%q, %q) = %q (%q), want %q", tc.path, root, got, reason, tc.want)
 		}
 	}
 }

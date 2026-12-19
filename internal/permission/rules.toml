@@ -42,7 +42,14 @@ reason = "credential file"
 
 [[path_rules]]
 name = "unix_system_dirs"
-pattern = '^/(?:etc|usr|bin|sbin|boot|dev|proc|sys|lib|lib64|var)(/|$)'
+pattern = '^/(?:etc|usr|bin|sbin|boot|dev|proc|sys|lib|lib64)(/|$)'
+reason = "system directory"
+
+# /var itself and its system locations are dangerous, but macOS per-user temp
+# directories live under /var/folders and must stay usable as project roots.
+[[path_rules]]
+name = "unix_var_dirs"
+pattern = '^/var(?:$|/(?:log|lib|db|run|spool|mail|opt|backups|tmp|root|cache)(/|$))'
 reason = "system directory"
 
 [[path_rules]]

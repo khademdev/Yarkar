@@ -130,6 +130,7 @@ go test -race -count=1 ./...
 go build ./...
 ```
 
+The test job runs these checks on Linux (ubuntu), macOS, and Windows (amd64).
 A cross-compile check covers linux, darwin, and windows on amd64 and arm64.
 
 Performance check:
