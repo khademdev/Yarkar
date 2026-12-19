@@ -205,6 +205,7 @@ func runWithOpener(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		SystemPrompt:   prompt.System(),
 		Approve:        approve,
 		CommandTimeout: time.Duration(cfg.CommandTimeoutSeconds) * time.Second,
+		ContextWindow:  cfg.ContextWindowTokens,
 		Callbacks: agent.Callbacks{
 			OnTextDelta: func(delta string) {
 				fmt.Fprint(stdout, delta)
@@ -304,6 +305,7 @@ func runServer(ctx context.Context, sc serverConfig) int {
 		Provider:       prov,
 		Model:          sc.cfg.Model,
 		CommandTimeout: time.Duration(sc.cfg.CommandTimeoutSeconds) * time.Second,
+		ContextWindow:  sc.cfg.ContextWindowTokens,
 	})
 	if err != nil {
 		fmt.Fprintln(sc.stderr, sc.cat.Tf("cli.error", err.Error()))

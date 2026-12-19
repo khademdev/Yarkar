@@ -132,6 +132,7 @@ func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string, his
 		History:        history,
 		MaxSteps:       s.maxSteps,
 		CommandTimeout: s.commandTimeout,
+		ContextWindow:  s.contextWindow,
 		Approve: func(ctx context.Context, req agent.ApprovalRequest) (bool, error) {
 			return s.requestApproval(run, ctx, req)
 		},

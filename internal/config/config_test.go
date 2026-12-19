@@ -279,6 +279,47 @@ func TestCommandTimeoutConfig(t *testing.T) {
 	}
 }
 
+func TestContextWindowConfig(t *testing.T) {
+	// Default when unset.
+	cfg, err := Load(LoadOptions{HomeDir: t.TempDir(), ProjectDir: t.TempDir(), Env: []string{EnvModel + "=m"}})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ContextWindowTokens != DefaultContextWindowTokens {
+		t.Errorf("default = %d, want %d", cfg.ContextWindowTokens, DefaultContextWindowTokens)
+	}
+
+	// File value loads.
+	home := writeConfig(t, t.TempDir(), "schema_version = 1\nmodel = \"m\"\ncontext_window_tokens = 32000\n")
+	cfg, err = Load(LoadOptions{HomeDir: home, ProjectDir: t.TempDir(), Env: []string{}})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ContextWindowTokens != 32000 {
+		t.Errorf("value = %d, want 32000", cfg.ContextWindowTokens)
+	}
+
+	// Out-of-range values in the file fail.
+	for _, v := range []int{0, -5, 999, 10000001} {
+		home := writeConfig(t, t.TempDir(), fmt.Sprintf("schema_version = 1\nmodel = \"m\"\ncontext_window_tokens = %d\n", v))
+		if _, err := Load(LoadOptions{HomeDir: home, ProjectDir: t.TempDir(), Env: []string{}}); err == nil {
+			t.Errorf("context_window_tokens = %d was accepted", v)
+		}
+	}
+
+	// Direct Config validation fills the default and rejects out-of-range.
+	c := Config{SchemaVersion: SchemaVersion, BaseURL: DefaultBaseURL, Model: "m", Lang: "fa"}
+	if err := c.Validate(); err != nil || c.ContextWindowTokens != DefaultContextWindowTokens {
+		t.Errorf("Validate = %v, window = %d", err, c.ContextWindowTokens)
+	}
+	for _, v := range []int{-1, 500, 10000001} {
+		c := Config{SchemaVersion: SchemaVersion, BaseURL: DefaultBaseURL, Model: "m", Lang: "fa", ContextWindowTokens: v}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "context_window_tokens") {
+			t.Errorf("Validate(%d) = %v, want context_window_tokens error", v, err)
+		}
+	}
+}
+
 func TestStringRedactsAPIKey(t *testing.T) {
 	cfg := Config{SchemaVersion: 1, BaseURL: DefaultBaseURL, Model: "m", Lang: "fa", APIKey: "sk-top-secret"}
 	for _, out := range []string{cfg.String(), cfg.GoString(), fmt.Sprintf("%v", cfg), fmt.Sprintf("%#v", cfg)} {

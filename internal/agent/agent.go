@@ -102,6 +102,10 @@ type Agent struct {
 	// CommandTimeout bounds one run_command call. Zero means the tool
 	// default of 60 seconds.
 	CommandTimeout time.Duration
+	// ContextWindow is the model context window in tokens. Zero uses
+	// DefaultContextWindow. When the request reaches 70% of the window,
+	// older turns are summarized.
+	ContextWindow int
 }
 
 // Run executes the loop for one user message. It returns ctx.Err() when the
@@ -120,16 +124,34 @@ func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
 	}
 	env := tools.ToolEnv{ProjectRoot: a.ProjectRoot, CommandTimeout: a.CommandTimeout}
 	schemas := toolSchemas(registry)
+	window := a.ContextWindow
+	if window <= 0 {
+		window = DefaultContextWindow
+	}
+	baseTokens := estimateBaseTokens(a.SystemPrompt, schemas)
 
 	messages := make([]provider.Message, 0, len(a.History)+1)
 	messages = append(messages, a.History...)
 	messages = append(messages, provider.Message{Role: provider.RoleUser, Text: userText})
 	var totalUsage provider.Usage
 	estimated := false
+	overflowRetried := false
 
 	for step := 0; step < maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
+		}
+		next, su, gotSU, changed, err := a.prepareMessages(ctx, messages, baseTokens, window, false)
+		if err != nil {
+			return Result{}, err
+		}
+		if changed {
+			messages = next
+			totalUsage.InputTokens += su.InputTokens
+			totalUsage.OutputTokens += su.OutputTokens
+			if !gotSU {
+				estimated = true
+			}
 		}
 		req := provider.Request{
 			Model:    a.Model,
@@ -139,6 +161,25 @@ func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
 		}
 		text, calls, usage, finish, gotUsage, err := a.streamOnce(ctx, req)
 		if err != nil {
+			// The provider rejected the request as too large. Summarize older
+			// turns and retry once, even when the estimate was below threshold.
+			if isContextOverflow(err) && !overflowRetried {
+				next, su, gotSU, changed, serr := a.prepareMessages(ctx, messages, baseTokens, window, true)
+				if serr != nil {
+					return Result{}, serr
+				}
+				if changed {
+					overflowRetried = true
+					messages = next
+					totalUsage.InputTokens += su.InputTokens
+					totalUsage.OutputTokens += su.OutputTokens
+					if !gotSU {
+						estimated = true
+					}
+					step--
+					continue
+				}
+			}
 			return Result{}, err
 		}
 

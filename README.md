@@ -89,10 +89,15 @@ base_url = "https://api.openai.com/v1"
 model = "gpt-4o-mini"
 lang = "fa"   # fa or en
 command_timeout_seconds = 60   # 1..600; default 60
+context_window_tokens = 128000   # 1000..10000000; default 128000
 ```
 
 `command_timeout_seconds` bounds how long one `run_command` call may run. The
 model may ask for a shorter per-call timeout, but never a longer one.
+
+`context_window_tokens` is the model context window in tokens. When a request
+reaches 70% of it, older turns are summarized. The system prompt, tool schemas,
+and recent turns stay intact.
 
 API keys are read only from `YARKAR_API_KEY`; a config file that defines
 `api_key` is rejected.
