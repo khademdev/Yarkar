@@ -1,6 +1,6 @@
 # Yarkar Protocol v1 (Draft)
 
-Status: **implemented** for M1-M4. This document is the contract between the
+Status: **implemented** for M1-M5. This document is the contract between the
 Yarkar core and every client (embedded web UI, CLI, future native clients). If
 this document and the code disagree, the document is right until an explicit
 protocol change lands.
