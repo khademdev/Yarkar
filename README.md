@@ -4,8 +4,8 @@ Yarkar is an open-source, Persian-first AI coding agent written in Go.
 
 ## Status
 
-M1 (Core), M2 (Server + protocol), M3 (Web UI), and M4 (Execution + safety)
-are implemented: configuration, an OpenAI-compatible streaming provider, the
+M1 (Core), M2 (Server + protocol), M3 (Web UI), M4 (Execution + safety), and
+M5 (Evals + hardening) are implemented: configuration, an OpenAI-compatible streaming provider, the
 agent loop, the `read_file`, `edit_file`, `write_file`, `list_dir`,
 `run_command`, and `search` tools, approval for writes and commands,
 dangerous-command rules with reasons, session-scoped approvals, Persian input
@@ -20,6 +20,28 @@ command previews, "allow for this session", a danger warning for dangerous
 calls, cancel, and localized Persian errors. See
 [docs/architecture.md](docs/architecture.md) and
 [docs/protocol.md](docs/protocol.md).
+
+M5 adds an eval runner with 10 small bug-fix tasks in `evals/`, a context
+budget with history summarization (`context_window_tokens`), retries with
+backoff for transient provider errors, security hardening and fuzz tests for
+permissions, paths, tools, normalization, and prompt injection, and CI tests
+on Linux, macOS, and Windows.
+
+### Evals
+
+`evals/` contains 10 small Go, JavaScript, and Python bug-fix tasks and a
+runner that reports the pass rate. It needs a working OpenAI-compatible
+provider key and, for all tasks, Go, Node.js, and Python on `PATH`:
+
+```sh
+export YARKAR_API_KEY="sk-..."
+export YARKAR_MODEL="gpt-4o-mini"
+# optional; defaults to https://api.openai.com/v1
+export YARKAR_BASE_URL="https://openrouter.ai/api/v1"
+go run ./evals/runner
+```
+
+See [evals/README.md](evals/README.md) for flags and the task format.
 
 ### Tools and permissions
 
@@ -98,6 +120,10 @@ model may ask for a shorter per-call timeout, but never a longer one.
 `context_window_tokens` is the model context window in tokens. When a request
 reaches 70% of it, older turns are summarized. The system prompt, tool schemas,
 and recent turns stay intact.
+
+Transient provider errors (HTTP 429, 408, 5xx, and network failures) are
+retried up to 3 times with backoff (250 ms, 500 ms, 1 s) when no streamed text
+has been sent yet. Auth and validation errors are not retried.
 
 API keys are read only from `YARKAR_API_KEY`; a config file that defines
 `api_key` is rejected.

@@ -317,6 +317,25 @@ A reproducible benchmark script lives in the repo and runs on every milestone
 and on PRs that touch startup, the agent loop, or the server. If a target is
 missed, the report says so and gives the cause and a proposed fix.
 
+Measured with `scripts/bench.sh ./bin/yarkar` on Windows amd64 (go1.27.4),
+three runs for M5 (2026-12-19):
+
+| Metric | Target | M4 | M5 (range of 3 runs) |
+|---|---|---|---|
+| Binary size | < 15 MB | 11.80 MB | 11.84 MB (+0.04 MB) |
+| Cold start median (`--version`, 20 runs) | < 50 ms | 24.79 ms | 44.45–48.44 ms |
+| Cold start avg | < 50 ms | 30.63 ms | 47.06–59.49 ms (one run over target under host load) |
+| Cold start min | < 50 ms | 21.64 ms | 34.84–39.95 ms |
+| Idle server RSS (WorkingSet64) | < 20 MB | 8.01 MB | 7.80–7.86 MB |
+| Peak RSS upper bound | — | unavailable on Windows | unavailable on Windows |
+
+The median, min, binary size, and idle RSS stay under target. The average is
+close to 50 ms and one run went over it under host load; the cold-start change
+from M4 is not explained by code size (+0.04 MB) and needs a clean-host
+re-measurement. Added time-to-first-token overhead is not measured separately;
+local file tools do no network work and the agent loop adds no blocking I/O
+before the provider request.
+
 ## 13. Dependencies
 
 Aim: fewer than 5 direct dependencies, each justified in writing.
@@ -344,9 +363,18 @@ This gives two approved dependencies, well under the limit of five.
 - An offline integration test uses the mock provider with scripted streaming
   and tool calls, so the agent loop is deterministic. Mocks never replace a real
   end-to-end run against a real provider.
+- M5 security hardening tests cover rule bypasses (quoted flags, `.exe`
+  suffixes, interpreter paths, plain-token protected names), path and symlink
+  escapes, Windows traversal, prompt-injection attempts in the agent loop, and
+  binary-input normalization. Fuzz tests exist for rule normalization and
+  classification, tool argument decoding, and i18n normalization.
+- CI runs the full check set (gofmt, vet, staticcheck, `go test -race`, build)
+  on Linux, macOS, and Windows amd64, plus six cross-compile jobs.
 - `evals/` holds 10 small, realistic bug-fix tasks (small Go, JS, and Python
   repos) and a runner that reports pass rate. It is built in M5 and treated as
-  a first-class deliverable.
+  a first-class deliverable. Runner tests use the mock provider; every fixture
+  is checked to fail before a fix. A full run of the 10 tasks against a real
+  model provider is still pending a working provider API key.
 
 ## 15. Risks and trade-offs
 
@@ -363,7 +391,9 @@ This gives two approved dependencies, well under the limit of five.
   threshold has a safety margin and provider errors for over-limit context are
   handled gracefully.
 - **Summary quality**: summarizing in Persian or English can lose detail. The
-  last turns and tool state stay intact; summarization is tested in M5.
+  last turns and tool state stay intact; summarization and overflow retry are
+  covered by mock-provider tests. A real-provider validation run is still
+  pending a working API key.
 - **Binary size**: no font is embedded in v1, so size risk stays low. Adding a
   Persian font later must be measured first.
 - **Config parser dependency**: one small dependency (`BurntSushi/toml`) is
