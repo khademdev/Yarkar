@@ -220,6 +220,22 @@ Design rules:
 - Usage (tokens and optional rough cost) is reported to clients through a
   `usage` event and shown as a small indicator in the UI.
 
+## 7.1 Loop robustness
+
+- Transient provider errors (HTTP 429, 408, 5xx, and network or stream-read
+  failures) are retried up to 3 times with exponential backoff (250 ms, 500 ms,
+  1 s; capped at 4 s). A retry happens only while no streamed text has reached
+  callbacks, so output is never duplicated. Retries honor context cancellation
+  and report through the `OnRetry` callback. Auth errors, 4xx validation
+  errors, context overflow, and unknown errors are never retried.
+- When the step limit is reached the run fails with a clear error that names
+  the limit, and emits a final `usage` event first so spent tokens are not
+  lost. A model that finishes with `finish_reason: "tool_calls"` but sends no
+  tool calls fails with a clear error instead of ending silently.
+- `run.completed` reports the model's actual final `finish_reason`, so a
+  truncated answer (`length`) is visible to clients and is not reported as
+  `stop`.
+
 ## 8. Sessions and config
 
 - **Sessions**: append-only JSONL under `~/.yarkar/sessions/<session-id>.jsonl`.

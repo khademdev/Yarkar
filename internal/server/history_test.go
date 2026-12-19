@@ -157,8 +157,9 @@ func TestSecondRunAfterFailedRunHistory(t *testing.T) {
 	opts := baseOptions(t)
 	opts.Token = "tok"
 	opts.Heartbeat = time.Hour
+	// Auth errors are not retried, so the first run fails immediately.
 	mock := provider.NewMock(
-		provider.MockResponse{Err: &provider.APIError{Kind: provider.KindRateLimit, StatusCode: 429, Message: "slow down"}, ErrAt: 0},
+		provider.MockResponse{Err: &provider.APIError{Kind: provider.KindAuth, StatusCode: 401, Message: "bad key"}, ErrAt: 0},
 		provider.MockResponse{Events: []provider.Event{
 			{Type: provider.EventTextDelta, Text: "ok"},
 			{Type: provider.EventFinish, FinishReason: provider.FinishStop},

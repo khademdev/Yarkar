@@ -145,6 +145,19 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("provider error (%s): %s", e.Kind, e.Message)
 }
 
+// NetworkError wraps a transport or stream-read failure (for example a reset
+// connection or a DNS failure). It marks errors that can succeed on retry.
+// The message never contains request headers or the API key.
+type NetworkError struct {
+	Err error
+}
+
+// Error implements error.
+func (e *NetworkError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the underlying transport error.
+func (e *NetworkError) Unwrap() error { return e.Err }
+
 // KindOf returns the kind of a provider error, or KindOther for other errors.
 func KindOf(err error) ErrorKind {
 	var apiErr *APIError
