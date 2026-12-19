@@ -339,8 +339,9 @@ All `data` payloads below are the value of the envelope's `data` field.
 Details:
 
 - `finish_reason` in `message.completed`: `stop`, `tool_calls`, `length`, or
-  `cancelled`. `finish_reason` in `run.completed`: `stop` (the model gave a
-  final answer; tool calls looped until done).
+  `cancelled`. `finish_reason` in `run.completed`: the model's final finish
+  reason after any tool loop, usually `stop`; `length` means the model stopped
+  at its output limit and the answer may be truncated.
 - `message.delta` and `message.completed` refer to the assistant message the
   text belongs to. A run may contain several assistant messages when the model
   calls tools between text chunks; each gets its own `assistant_message_id` and
@@ -365,7 +366,9 @@ Details:
 - `approval.resolved.by`: `user` (answered through the API) or `system`
   (auto-denied because the run was cancelled).
 - `usage` is emitted at most once per run, after `message.completed` of the
-  final assistant message and before `run.completed`. `estimated` is `true` when
+  final assistant message and before `run.completed` (or before `run.failed`
+  when a run stops at the step limit or the model reports tool calls without
+  sending any). `estimated` is `true` when
   the provider did not return usage and Yarkar estimated it. `cost_usd` is
   `null` unless pricing is configured.
 - `run.failed.error` uses the same shape as the HTTP error object:

@@ -391,6 +391,31 @@ func TestOpenAIClose(t *testing.T) {
 	}
 }
 
+func TestOpenAINetworkErrorType(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+
+	p, err := NewOpenAI(OpenAIOptions{BaseURL: url, APIKey: "sk-do-not-leak"})
+	if err != nil {
+		t.Fatalf("NewOpenAI: %v", err)
+	}
+	_, err = p.Stream(context.Background(), Request{Model: "m"})
+	if err == nil {
+		t.Fatal("expected network error, got nil")
+	}
+	var netErr *NetworkError
+	if !errors.As(err, &netErr) {
+		t.Errorf("error type %T, want *NetworkError (err: %v)", err, err)
+	}
+	if KindOf(err) != KindOther {
+		t.Errorf("KindOf = %q, want other", KindOf(err))
+	}
+	if strings.Contains(err.Error(), "sk-do-not-leak") {
+		t.Errorf("error leaked API key: %v", err)
+	}
+}
+
 func TestNewOpenAIValidation(t *testing.T) {
 	if _, err := NewOpenAI(OpenAIOptions{}); err == nil {
 		t.Error("expected error for empty base URL")

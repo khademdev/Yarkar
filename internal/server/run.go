@@ -188,7 +188,7 @@ func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string, his
 		},
 	}
 
-	_, agentErr = a.Run(run.ctx, userText)
+	res, agentErr := a.Run(run.ctx, userText)
 
 	if run.ctx.Err() != nil {
 		s.finishRun(run, "run.cancelled", map[string]any{
@@ -203,9 +203,15 @@ func (s *Server) executeRun(run *activeRun, assistantMsgID, userText string, his
 		})
 		return
 	}
+	// Report the model's actual final finish reason so truncation (for example
+	// "length") is visible to clients instead of being reported as "stop".
+	finishReason := res.FinishReason
+	if finishReason == "" {
+		finishReason = provider.FinishStop
+	}
 	s.finishRun(run, "run.completed", map[string]any{
 		"run_id":        run.id,
-		"finish_reason": "stop",
+		"finish_reason": finishReason,
 	})
 }
 
@@ -251,7 +257,8 @@ func runErrorObject(err error) map[string]any {
 		code = "provider_rate_limit"
 	default:
 		var apiErr *provider.APIError
-		if errors.As(err, &apiErr) {
+		var netErr *provider.NetworkError
+		if errors.As(err, &apiErr) || errors.As(err, &netErr) {
 			code = "provider_error"
 		} else if errors.Is(err, context.DeadlineExceeded) {
 			code = "provider_error"

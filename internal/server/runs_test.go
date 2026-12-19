@@ -552,8 +552,14 @@ func TestProviderFailureEvent(t *testing.T) {
 			opts := baseOptions(t)
 			opts.Token = "tok"
 			opts.Heartbeat = time.Hour
-			// ErrAt 0 returns the error before any event.
-			opts.Provider = provider.NewMock(provider.MockResponse{Err: tc.err, ErrAt: 0})
+			// ErrAt 0 returns the error before any event. Transient errors are
+			// retried (initial attempt + DefaultMaxRetries retries); one response
+			// per attempt.
+			responses := make([]provider.MockResponse, 4)
+			for i := range responses {
+				responses[i] = provider.MockResponse{Err: tc.err, ErrAt: 0}
+			}
+			opts.Provider = provider.NewMock(responses...)
 			srv := startServer(t, opts)
 			client := testClient(true)
 			sess := createSession(t, client, srv, "{}")

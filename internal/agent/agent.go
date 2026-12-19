@@ -22,6 +22,18 @@ import (
 // DefaultMaxSteps bounds how many provider calls one run may make.
 const DefaultMaxSteps = 16
 
+// Retry defaults for transient provider errors.
+const (
+	// DefaultMaxRetries is the number of retries after a transient provider
+	// error when Agent.MaxRetries is zero.
+	DefaultMaxRetries = 3
+	// DefaultRetryBaseDelay is the first backoff delay when
+	// Agent.RetryBaseDelay is zero. Each retry doubles the delay.
+	DefaultRetryBaseDelay = 250 * time.Millisecond
+	// maxRetryDelay caps the exponential backoff delay.
+	maxRetryDelay = 4 * time.Second
+)
+
 // Tool result status values reported in ToolResultEvent.
 const (
 	ToolStatusOK     = "ok"
@@ -69,6 +81,9 @@ type Callbacks struct {
 	OnApprovalResolved  func(callID string, allow bool)
 	OnToolResult        func(res ToolResultEvent)
 	OnUsage             func(usage provider.Usage, estimated bool)
+	// OnRetry is called before waiting to retry a transient provider error.
+	// attempt is 1 for the first retry.
+	OnRetry func(attempt int, err error)
 }
 
 // Result is the outcome of one successful run.
@@ -106,6 +121,13 @@ type Agent struct {
 	// DefaultContextWindow. When the request reaches 70% of the window,
 	// older turns are summarized.
 	ContextWindow int
+	// MaxRetries bounds retries for transient provider errors (429, 5xx,
+	// 408, and network failures). Zero means DefaultMaxRetries; a negative
+	// value disables retries.
+	MaxRetries int
+	// RetryBaseDelay is the first backoff delay for retries. Zero means
+	// DefaultRetryBaseDelay. Each retry doubles the delay, capped at 4s.
+	RetryBaseDelay time.Duration
 }
 
 // Run executes the loop for one user message. It returns ctx.Err() when the
@@ -213,6 +235,11 @@ func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
 			if cb := a.Callbacks.OnUsage; cb != nil {
 				cb(totalUsage, estimated)
 			}
+			// A model that claims it finished with tool calls but sent none is
+			// a provider/model anomaly; fail clearly instead of ending silently.
+			if finish == provider.FinishToolCalls {
+				return Result{}, fmt.Errorf("agent: model finished with %q but returned no tool calls", finish)
+			}
 			return Result{
 				Messages:       messages,
 				FinalText:      text,
@@ -231,17 +258,62 @@ func (a *Agent) Run(ctx context.Context, userText string) (Result, error) {
 		}
 	}
 
-	return Result{}, fmt.Errorf("agent: reached the maximum of %d tool steps without a final answer", maxSteps)
+	// Emit usage before failing so clients see the tokens already spent.
+	if cb := a.Callbacks.OnUsage; cb != nil {
+		cb(totalUsage, estimated)
+	}
+	return Result{}, fmt.Errorf("agent: reached the maximum of %d tool steps without a final answer; raise max_steps or simplify the task", maxSteps)
 }
 
 // streamOnce performs one provider call and collects the full assistant turn.
-func (a *Agent) streamOnce(ctx context.Context, req provider.Request) (text string, calls []provider.ToolCall, usage provider.Usage, finish string, gotUsage bool, err error) {
-	stream, err := a.Provider.Stream(ctx, req)
-	if err != nil {
+// Transient errors are retried with bounded exponential backoff, but only
+// while no streamed text has been delivered to callbacks, so a retry never
+// duplicates output. Auth and validation errors are never retried.
+func (a *Agent) streamOnce(ctx context.Context, req provider.Request) (string, []provider.ToolCall, provider.Usage, string, bool, error) {
+	retries := a.MaxRetries
+	if retries == 0 {
+		retries = DefaultMaxRetries
+	}
+	if retries < 0 {
+		retries = 0
+	}
+	base := a.RetryBaseDelay
+	if base <= 0 {
+		base = DefaultRetryBaseDelay
+	}
+	for attempt := 0; ; attempt++ {
+		text, calls, usage, finish, gotUsage, emitted, err := a.streamOnceAttempt(ctx, req)
+		if err == nil {
+			return text, calls, usage, finish, gotUsage, nil
+		}
 		if cerr := ctx.Err(); cerr != nil {
 			return "", nil, provider.Usage{}, "", false, cerr
 		}
-		return "", nil, provider.Usage{}, "", false, err
+		if emitted || attempt >= retries || !isRetryableProviderError(err) {
+			return "", nil, provider.Usage{}, "", false, err
+		}
+		if cb := a.Callbacks.OnRetry; cb != nil {
+			cb(attempt+1, err)
+		}
+		timer := time.NewTimer(retryDelay(base, attempt))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", nil, provider.Usage{}, "", false, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// streamOnceAttempt performs one provider stream attempt. emitted reports
+// whether any text delta was delivered to callbacks before an error.
+func (a *Agent) streamOnceAttempt(ctx context.Context, req provider.Request) (text string, calls []provider.ToolCall, usage provider.Usage, finish string, gotUsage, emitted bool, err error) {
+	stream, err := a.Provider.Stream(ctx, req)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return "", nil, provider.Usage{}, "", false, false, cerr
+		}
+		return "", nil, provider.Usage{}, "", false, false, err
 	}
 	defer func() {
 		if cerr := stream.Close(); cerr != nil && err == nil && !errors.Is(cerr, provider.ErrStreamClosed) {
@@ -258,13 +330,14 @@ func (a *Agent) streamOnce(ctx context.Context, req provider.Request) (text stri
 		}
 		if nerr != nil {
 			if cerr := ctx.Err(); cerr != nil {
-				return "", nil, provider.Usage{}, "", false, cerr
+				return "", nil, provider.Usage{}, "", false, emitted, cerr
 			}
-			return "", nil, provider.Usage{}, "", false, fmt.Errorf("agent: stream: %w", nerr)
+			return "", nil, provider.Usage{}, "", false, emitted, fmt.Errorf("agent: stream: %w", nerr)
 		}
 		switch ev.Type {
 		case provider.EventTextDelta:
 			text += ev.Text
+			emitted = true
 			if cb := a.Callbacks.OnTextDelta; cb != nil {
 				cb(ev.Text)
 			}
@@ -303,7 +376,44 @@ func (a *Agent) streamOnce(ctx context.Context, req provider.Request) (text stri
 		}
 		calls = append(calls, provider.ToolCall{ID: acc.id, Name: acc.name, Arguments: args})
 	}
-	return text, calls, usage, finish, gotUsage, nil
+	return text, calls, usage, finish, gotUsage, emitted, nil
+}
+
+// isRetryableProviderError reports whether err is a transient provider error:
+// rate limits, 408/5xx responses, and transport failures. Auth, validation,
+// context overflow, and unknown errors are not retried.
+func isRetryableProviderError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var apiErr *provider.APIError
+	if errors.As(err, &apiErr) {
+		if apiErr.Kind == provider.KindRateLimit {
+			return true
+		}
+		switch {
+		case apiErr.StatusCode == 408, apiErr.StatusCode == 429, apiErr.StatusCode >= 500:
+			return true
+		}
+		return false
+	}
+	var netErr *provider.NetworkError
+	return errors.As(err, &netErr)
+}
+
+// retryDelay returns the backoff delay for the given zero-based retry index.
+func retryDelay(base time.Duration, attempt int) time.Duration {
+	d := base
+	for i := 0; i < attempt; i++ {
+		d *= 2
+		if d >= maxRetryDelay || d <= 0 {
+			return maxRetryDelay
+		}
+	}
+	if d > maxRetryDelay {
+		return maxRetryDelay
+	}
+	return d
 }
 
 type callAccumulator struct {

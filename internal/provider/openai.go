@@ -114,7 +114,7 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("provider: request failed: %w", err)
+		return nil, &NetworkError{Err: fmt.Errorf("provider: request failed: %w", err)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
@@ -302,7 +302,7 @@ func (s *openAIStream) readEvent(ctx context.Context) (string, error) {
 		}
 		line, err := s.reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return "", fmt.Errorf("provider: read stream: %w", err)
+			return "", &NetworkError{Err: fmt.Errorf("provider: read stream: %w", err)}
 		}
 		trimmed := strings.TrimRight(line, "\r\n")
 		switch {
