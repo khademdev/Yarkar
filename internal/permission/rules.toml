@@ -7,27 +7,27 @@ schema_version = 1
 
 [[command_rules]]
 name = "rm_recursive"
-pattern = '\brm(?:\.exe)?\b[^;&|\n]*\s(?:-[a-z]*r[a-z]*\b|--recursive\b)'
+pattern = '''\brm(?:\.exe)?\b[^;&|\n]*\s['"]?(?:-[a-z]*r[a-z]*\b|--recursive\b)'''
 reason = "recursive delete (rm -r, rm -rf)"
 
 [[command_rules]]
 name = "git_push_force"
-pattern = '\bgit\s+push\b[^;&|\n]*(?:--force\b|--force-with-lease\b|\s-f\b)'
+pattern = '''\bgit(?:\.exe)?\s+push\b[^;&|\n]*(?:--force\b|--force-with-lease\b|\s['"]?-f\b)'''
 reason = "force push (git push --force)"
 
 [[command_rules]]
 name = "git_reset_hard"
-pattern = '\bgit\s+reset\b[^;&|\n]*--hard\b'
+pattern = '\bgit(?:\.exe)?\s+reset\b[^;&|\n]*--hard\b'
 reason = "hard reset (git reset --hard) discards changes"
 
 [[command_rules]]
 name = "chmod_recursive"
-pattern = '\bchmod\b[^;&|\n]*(?:\s-R\b|\s-[a-z]*R[a-z]*\b)'
+pattern = '''\bchmod\b[^;&|\n]*(?:\s['"]?(?:-R\b|-[a-z]*R[a-z]*\b))'''
 reason = "recursive permission change (chmod -R)"
 
 [[command_rules]]
 name = "curl_pipe_shell"
-pattern = '\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|fish|python3?|perl|node)\b'
+pattern = '\b(?:curl|wget)(?:\.exe)?\b[^|\n]*\|\s*(?:sudo\s+)?(?:[^\s|]*/)?(?:env\s+)?(?:sh|bash|zsh|dash|ksh|fish|python3?|perl|node)\b'
 reason = "download piped into a shell or interpreter"
 
 [[path_rules]]
