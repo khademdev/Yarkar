@@ -196,9 +196,6 @@ func (r *Rules) ClassifyCommand(command, projectRoot string) (Class, string) {
 		}
 		for _, c := range candidates {
 			c = strings.Trim(c, `"'`)
-			if !strings.ContainsAny(c, `/\~`) && !windowsDriveRe.MatchString(c) {
-				continue
-			}
 			if ok, reason := r.matchPathRules(strings.ToLower(cleanSlash(c))); ok {
 				return Dangerous, reason
 			}
